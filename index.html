@@ -158,7 +158,7 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
 
   <div class="card">
     <div class="cap">Profiles</div>
-    <p style="margin-top:8px">Each profile keeps its own camp level, phone position, levellers and car figures. Tap one to use it.</p>
+    <p style="margin-top:8px">Each profile keeps its own camp level, levellers and car figures. Tap one to use it.</p>
     <div class="seg col plist" id="profSeg"></div>
     <div class="seg" style="margin-top:8px">
       <button id="profAdd">Add</button><button id="profRen">Rename</button><button id="profDel">Delete</button>
@@ -185,12 +185,10 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
   </div>
 
   <div class="card">
-    <div class="field"><label>Phone position (leave on Automatic)</label><div class="seg col" id="mountSeg"></div></div>
-    <div class="field" id="edgeField"><label>Which part of the phone points most to the front of the car</label><div class="seg" id="edgeSeg"></div></div>
-    <p>Automatic works out the phone's angle when you set camp level: flat, upright in a dash mount, or leaning.
-      It takes the top edge as the front when the phone lies flat, and the back (camera side) when it stands up
-      facing you. Only change these if the phone sits some other way round. Changing the position clears the camp
-      level.</p>
+    <div class="cap">Phone position</div>
+    <p style="margin-top:8px">Automatic. Put the phone anywhere it stays put: flat on the console, or upright or
+      leaning in a dash mount with the screen facing you. Setting camp level records its angle. If the phone or its
+      mount moves, set camp level again.</p>
   </div>
 
   <div class="card">
@@ -199,6 +197,8 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
 
   <div class="card">
     <div class="cap">Levellers</div>
+    <div class="field"><label>What you carry</label><div class="seg col" id="presetSeg"></div></div>
+    <div class="storeline" id="presetNote"></div>
     <div class="field"><label>Name</label><input type="text" id="levName" maxlength="24" placeholder="e.g. TRED boards"></div>
     <div class="field"><label>Kind</label><div class="seg" id="kindSeg"></div></div>
     <div class="field" id="hField"><label id="hLabel">Heights (mm)</label>
@@ -208,7 +208,9 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
         <div><input type="number" inputmode="numeric" id="h2"><small id="h2l"></small></div>
       </div>
     </div>
-    <p>Measure the lift on the car, not the box label. 0 = not measured, and the plan then gives mm only.</p>
+    <p>The presets are the makers' heights. The lift under a loaded tyre is usually a bit less (the tyre squashes
+      and the board beds in), so drive onto one on the car and measure if you can. 0 = not measured, and the plan
+      then gives mm only.</p>
   </div>
 
   <div class="card">
@@ -242,8 +244,6 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     </div>
     <p style="margin-top:10px">Track is wheel centre to wheel centre across one axle. Wider wheels or spacers change it:
       measuring tyre centre to tyre centre is better. Close enough still works, the lift is just a little out.</p>
-    <div class="field hide"><label>How the phone sits in the car</label><div class="seg col" id="cMountSeg"></div></div>
-    <div class="field hide" id="cEdgeField"><label>Which part of the phone points most to the front of the car</label><div class="seg" id="cEdgeSeg"></div></div>
     <div class="storeline" id="carMsg"></div>
   </div>
   <button class="btn primary" id="carSave">Save</button>
@@ -288,9 +288,10 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     var out = clone(DEF);
     for (var k in p) if (k in out) out[k] = p[k];
     if (!L.MOUNTS[out.mount]) out.mount = DEF.mount;
-    if (out.frontEdge !== 'auto' && !L.FRONT_EDGES[out.frontEdge]) out.frontEdge = 'auto';
-    /* 19 Dec 2026: Automatic is the default; a profile on a fixed position with no camp level moves to it. */
-    if (!L.MOUNTS[out.mount].any && !(out.cal && out.cal.valid)) { out.mount = 'auto'; out.frontEdge = 'auto'; }
+    /* 19 Dec 2026: Automatic is the only phone position. A camp level taken on an old fixed position has no
+       phone angle in it, so it is cleared and asked for again. */
+    out.mount = 'auto'; out.frontEdge = 'auto';
+    if (out.cal && out.cal.valid && !out.cal.up) out.cal = clone(DEF.cal);
     out.id = p.id || newId();
     out.name = (p.name || 'My car').slice(0, 20);
     return out;
@@ -677,6 +678,16 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
       el.appendChild(b);
     });
   }
+  /* Leveller presets (research 19 Dec 2026). Heights are the makers' or retailers' figures, not measured lift. */
+  var LEV_PRESETS = {
+    tred_ramp: { label: 'TRED GT Levelling Ramp', name: 'TRED GT ramp', kind: 'ramp', h: [110, 0, 0],
+      note: 'TRED: "up to 110 mm of levelling lift", depending on tyre size. A continuous ramp: drive up until level.' },
+    tred_compact: { label: 'TRED GT Compact boards', name: 'TRED GT Compact', kind: 'board', h: [62, 84, 0],
+      note: 'Retailer figures: 62 mm one board, 84 mm a nested pair. Overall heights, so the real lift is a little less.' },
+    maxtrax: { label: 'MAXTRAX MKII', name: 'MAXTRAX MKII', kind: 'board', h: [70, 84, 0],
+      note: 'MAXTRAX: 70 mm high. About 84 mm for two stacked (a retailer figure, not checked). MAXTRAX say they are not meant to be used as a ramp.' },
+    custom: { label: 'Something else (enter it below)' }
+  };
   var KIND_LABELS = {
     none: ['', '', ''], steps: ['Step 1', 'Step 2', 'Step 3'], board: ['One board', 'Nested pair', ''], ramp: ['Max lift', '', '']
   };
@@ -695,16 +706,15 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     $('calProf').textContent = S.name;
     storeLine();
     profRow();
-    seg('mountSeg', Object.keys(L.MOUNTS).map(function (k) { return [k, L.MOUNTS[k].label]; }), S.mount, function (k) {
-      if (k !== S.mount) { S.mount = k; S.cal = { valid: false, offPitch: 0, offRoll: 0, at: 0 }; samples = []; ema = null; held = null; }
-    });
-    $('edgeField').classList.toggle('hide', !L.MOUNTS[S.mount].any);
-    seg('edgeSeg', [['auto', 'Automatic']].concat(Object.keys(L.FRONT_EDGES).map(function (k) { return [k, L.FRONT_EDGES[k].label]; })), S.frontEdge, function (k) {
-      S.frontEdge = k; ema = null; samples = [];
-      if (S.cal.valid && S.cal.up) S.cal.edge = edgeFor(S.cal.up);
-    });
     seg('tolSeg', [[0.2, '0.2°'], [0.3, '0.3°'], [0.5, '0.5°']], S.tol, function (v) { S.tol = v; });
-    seg('kindSeg', [['none', 'mm only'], ['steps', 'Steps'], ['board', 'Boards'], ['ramp', 'Ramp']], S.lev.kind, function (v) { S.lev.kind = v; });
+    var pk = S.lev.preset && LEV_PRESETS[S.lev.preset] ? S.lev.preset : S.lev.preset === 'none' || (S.lev.kind === 'none' && !S.lev.name) ? 'none' : 'custom';
+    seg('presetSeg', [['none', 'Nothing (mm only)']].concat(Object.keys(LEV_PRESETS).map(function (k) { return [k, LEV_PRESETS[k].label]; })), pk, function (k) {
+      if (k === 'none') S.lev = { name: '', kind: 'none', h: [0, 0, 0], preset: 'none' };
+      else if (k === 'custom') S.lev.preset = 'custom';
+      else { var q = LEV_PRESETS[k]; S.lev = { name: q.name, kind: q.kind, h: q.h.slice(), preset: k }; }
+    });
+    $('presetNote').textContent = LEV_PRESETS[pk] && LEV_PRESETS[pk].note ? LEV_PRESETS[pk].note : '';
+    seg('kindSeg', [['none', 'mm only'], ['steps', 'Steps'], ['board', 'Boards'], ['ramp', 'Ramp']], S.lev.kind, function (v) { S.lev.kind = v; S.lev.preset = 'custom'; });
     seg('trackSeg', [[false, 'Spec sheet'], [true, 'Measured']], S.trackMeasured, function (v) { S.trackMeasured = v; });
     var labels = KIND_LABELS[S.lev.kind] || KIND_LABELS.none;
     $('hField').classList.toggle('hide', S.lev.kind === 'none');
@@ -717,13 +727,13 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     $('levName').value = S.lev.name;
     $('wb').value = S.wheelbase || ''; $('tf').value = S.trackF || ''; $('tr').value = S.trackR || '';
     $('calWords').textContent = S.cal.valid
-      ? 'Set ' + dayName(S.cal.at) + ' at ' + hhmm(S.cal.at) + ' (offset pitch ' + S.cal.offPitch.toFixed(2) + '°, roll ' + S.cal.offRoll.toFixed(2) + '°). Set it again if the phone mount moves.'
-      : 'Not set. Until it is, "level" means the phone’s own flat, which can be out by a degree or more. Park on ground you have checked with a spirit level and capture it once.';
+      ? 'Set ' + dayName(S.cal.at) + ' at ' + hhmm(S.cal.at) + '. Set it again if the phone or its mount moves.'
+      : 'Not set. Park on ground you have checked with a spirit level, put the phone in its spot, and capture it once. This also records the phone\u2019s angle.';
     $('calReset').classList.toggle('hide', !S.cal.valid);
-    $('mountWords').textContent = L.MOUNTS[S.mount].auto ? 'flat, upright in a mount or leaning, as long as it stays put' : L.MOUNTS[S.mount].label.toLowerCase();
+    $('mountWords').textContent = 'flat, upright in a mount or leaning, as long as it stays put';
   }
   function num(id, lo, hi, dflt) { var v = parseInt($(id).value, 10); return v >= lo && v <= hi ? v : dflt; }
-  ['h0', 'h1', 'h2'].forEach(function (id, i) { $(id).onchange = function () { S.lev.h[i] = num(id, 0, 500, 0); save(); fillSettings(); }; });
+  ['h0', 'h1', 'h2'].forEach(function (id, i) { $(id).onchange = function () { S.lev.h[i] = num(id, 0, 500, 0); S.lev.preset = 'custom'; save(); fillSettings(); }; });
   $('levName').onchange = function () { S.lev.name = $('levName').value.trim().slice(0, 24); save(); };
   $('wb').onchange = function () { S.wheelbase = num('wb', 1000, 5000, S.wheelbase); save(); fillSettings(); };
   $('tf').onchange = function () { S.trackF = num('tf', 800, 3000, S.trackF); save(); fillSettings(); };
@@ -821,28 +831,12 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
   };
 
   function needsCar(p) { return !(p.wheelbase >= 1000 && p.trackF >= 800); }
-  var carMount = null;
   function openCar(canCancel) {
     $('cName').value = S.name === 'My car' ? '' : S.name;
     $('cWb').value = S.wheelbase || ''; $('cTf').value = S.trackF || ''; $('cTr').value = S.trackR && S.trackR !== S.trackF ? S.trackR : '';
-    carMount = S.mount; carEdge = S.frontEdge; carMountSeg();
     $('carMsg').textContent = '';
     $('carCancel').classList.toggle('hide', !canCancel);
     $('carSheet').classList.add('open');
-  }
-  var carEdge = 'top';
-  function carMountSeg() {
-    /* the setup sheet no longer asks (Automatic); kept for a later advanced view */
-    var ee = $('cEdgeSeg'); ee.innerHTML = '';
-    Object.keys(L.FRONT_EDGES).forEach(function (k) {
-      var b = document.createElement('button'); b.textContent = L.FRONT_EDGES[k].label; if (k === carEdge) b.className = 'on';
-      b.onclick = function () { carEdge = k; carMountSeg(); }; ee.appendChild(b);
-    });
-    var el = $('cMountSeg'); el.innerHTML = '';
-    Object.keys(L.MOUNTS).forEach(function (k) {
-      var b = document.createElement('button'); b.textContent = L.MOUNTS[k].label; if (k === carMount) b.className = 'on';
-      b.onclick = function () { carMount = k; carMountSeg(); }; el.appendChild(b);
-    });
   }
   $('carCancel').onclick = function () { $('carSheet').classList.remove('open'); };
   $('carSave').onclick = function () {
@@ -852,8 +846,6 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     if (!(tr >= 800 && tr <= 3000)) tr = tf;
     var n = $('cName').value.trim().slice(0, 20);
     if (n) S.name = n;
-    if (carMount !== S.mount) { S.mount = carMount; S.cal = clone(DEF.cal); samples = []; ema = null; held = null; }
-    S.frontEdge = carEdge;
     S.wheelbase = wb; S.trackF = tf; S.trackR = tr;
     save(); $('carSheet').classList.remove('open'); refreshAll();
   };

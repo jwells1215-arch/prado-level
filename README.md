@@ -11,7 +11,10 @@ works offline once opened. Nothing leaves the phone; settings stay in the browse
 3. Tap Start and allow motion access.
 4. Park where you call level (check with a spirit level), then Settings > Set camp level here.
 
-Profiles keep a camp level, phone position, levellers and car figures each. Settings > Share sends a code with the
+Leveller presets: TRED GT Levelling Ramp (up to 110 mm), TRED GT Compact boards (62 / 84 mm), MAXTRAX MKII
+(70 mm): makers' heights, so measure the real lift on your car if you can.
+
+Profiles keep a camp level, levellers and car figures each. Settings > Share sends a code with the
 profiles and levellers (not camp levels) to another phone.
 
 Read-only advice on a screen. Check with a spirit level before you rely on it.
