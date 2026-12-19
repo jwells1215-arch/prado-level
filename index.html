@@ -94,6 +94,11 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
 .trio{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
 .trio small{display:block;font-size:12px;color:var(--muted);margin-top:4px}
 .hide{display:none!important}
+.profrow{flex-wrap:nowrap;overflow-x:auto;margin-bottom:10px}
+.profrow button{flex:0 0 auto;min-height:44px;border-radius:22px;padding:6px 16px}
+.plist button{display:flex;justify-content:space-between;align-items:center}
+.storeline{font-size:13.5px;line-height:1.4;color:var(--muted);margin-top:8px}
+.storeline.bad{color:var(--warn)}
 .capture{font:900 56px/1 'Doto',monospace;text-align:center;margin:18px 0 8px}
 </style>
 </head>
@@ -104,6 +109,8 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
   <button class="iconbtn" id="nightBtn" aria-label="Day or night colours">Night</button>
   <button class="iconbtn" id="setBtn" aria-label="Settings">Settings</button>
 </div>
+
+<div class="seg profrow hide" id="profRow"></div>
 
 <!-- Start: iPhone only lets a page read the motion sensors after a tap -->
 <div id="startCard" class="card">
@@ -148,7 +155,17 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
   <div class="top"><h2 style="flex:1;margin:0">Settings</h2><button class="iconbtn" id="setDone">Done</button></div>
 
   <div class="card">
-    <div class="cap">Camp level</div>
+    <div class="cap">Profiles</div>
+    <p style="margin-top:8px">Each profile keeps its own camp level, phone position, levellers and car figures. Tap one to use it.</p>
+    <div class="seg col plist" id="profSeg"></div>
+    <div class="seg" style="margin-top:8px">
+      <button id="profAdd">Add</button><button id="profRen">Rename</button><button id="profDel">Delete</button>
+    </div>
+    <div class="storeline" id="storeLine"></div>
+  </div>
+
+  <div class="card">
+    <div class="cap">Camp level · <span id="calProf"></span></div>
     <p style="margin-top:8px" id="calWords"></p>
     <button class="btn primary" id="calBtn">Set camp level here</button>
     <button class="btn caution hide" id="calReset">Clear camp level</button>
@@ -212,29 +229,111 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
 (function () {
   'use strict';
   var L = window.LevelCore;
-  var KEY = 'pradoLevel.v1';
+  /* Settings live on this phone only. v2 (19 Dec 2026): profiles, each with its own camp level, mount, levellers
+     and car figures. Saved to localStorage and mirrored to IndexedDB; every save is read back so a phone that is
+     not keeping settings (Private Browsing) says so. On an iPhone the home-screen app and Safari keep separate
+     storage: a camp level set in one does not show in the other. */
+  var KEY = 'pradoLevel.v2', KEY_V1 = 'pradoLevel.v1';
   var DEF = {
-    mount: 'flat_top_front', tol: 0.3, night: false,
+    mount: 'flat_top_front', tol: 0.3,
     wheelbase: 2675, trackF: 1505, trackR: 1510, trackMeasured: false,
     lev: { name: '', kind: 'none', h: [0, 0, 0] },
     cal: { valid: false, offPitch: 0, offRoll: 0, at: 0 }
   };
-  var S = load();
   var $ = function (id) { return document.getElementById(id); };
+  var saveState = { ok: null, at: 0 };
 
-  function load() {
-    try {
-      var s = JSON.parse(localStorage.getItem(KEY) || 'null');
-      if (s && typeof s === 'object') {
-        var out = JSON.parse(JSON.stringify(DEF));
-        for (var k in s) if (k in out) out[k] = s[k];
-        if (!L.MOUNTS[out.mount]) out.mount = DEF.mount;
-        return out;
-      }
-    } catch (e) { /* first run or private mode */ }
-    return JSON.parse(JSON.stringify(DEF));
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  function newId() { return 'p' + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36); }
+  function fixProfile(p) {
+    var out = clone(DEF);
+    for (var k in p) if (k in out) out[k] = p[k];
+    if (!L.MOUNTS[out.mount]) out.mount = DEF.mount;
+    out.id = p.id || newId();
+    out.name = (p.name || 'Prado').slice(0, 20);
+    return out;
   }
-  function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* storage off */ } }
+  function fixRoot(r) {
+    if (!r || typeof r !== 'object' || !Array.isArray(r.profiles) || !r.profiles.length) return null;
+    var root = { v: 2, night: !!r.night, profiles: r.profiles.map(fixProfile), savedAt: r.savedAt || 0 };
+    root.active = root.profiles.some(function (p) { return p.id === r.active; }) ? r.active : root.profiles[0].id;
+    return root;
+  }
+  function freshRoot() { var p = fixProfile({ name: 'Prado' }); return { v: 2, night: false, active: p.id, profiles: [p], savedAt: 0 }; }
+  function loadLocal() {
+    try {
+      var r = fixRoot(JSON.parse(localStorage.getItem(KEY) || 'null'));
+      if (r) return r;
+      var v1 = JSON.parse(localStorage.getItem(KEY_V1) || 'null');   /* the first version: one set of settings */
+      if (v1 && typeof v1 === 'object') {
+        var p = fixProfile(Object.assign({}, v1, { name: 'Prado' }));
+        return { v: 2, night: !!v1.night, active: p.id, profiles: [p], savedAt: 0 };
+      }
+    } catch (e) { /* storage off */ }
+    return null;
+  }
+  var R = loadLocal() || freshRoot();
+  var S = active();
+  function active() { for (var i = 0; i < R.profiles.length; i++) if (R.profiles[i].id === R.active) return R.profiles[i]; return R.profiles[0]; }
+
+  /* IndexedDB mirror */
+  function idb(fn) {
+    if (!window.indexedDB) return;
+    try {
+      var rq = indexedDB.open('pradoLevel', 1);
+      rq.onupgradeneeded = function () { rq.result.createObjectStore('kv'); };
+      rq.onsuccess = function () { try { fn(rq.result.transaction('kv', 'readwrite').objectStore('kv')); } catch (e) { /* ignore */ } };
+    } catch (e) { /* ignore */ }
+  }
+  function save() {
+    R.savedAt = Date.now();
+    var txt = JSON.stringify(R), ok = false;
+    try { localStorage.setItem(KEY, txt); ok = localStorage.getItem(KEY) === txt; } catch (e) { ok = false; }
+    idb(function (st) { st.put(txt, KEY); });
+    saveState = { ok: ok, at: R.savedAt };
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {});
+    storeLine();
+  }
+  /* If localStorage came back empty but the IndexedDB copy has settings, use those. */
+  if (!localStorage.getItem(KEY)) {
+    idb(function (st) {
+      var g = st.get(KEY);
+      g.onsuccess = function () {
+        var r = null; try { r = fixRoot(JSON.parse(g.result || 'null')); } catch (e) { /* ignore */ }
+        if (r) { R = r; S = active(); try { localStorage.setItem(KEY, g.result); } catch (e) { /* ignore */ } refreshAll(); }
+      };
+    });
+  }
+  function standalone() { return navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches); }
+  function storeLine() {
+    var el = $('storeLine'); if (!el) return;
+    var where = standalone() ? 'the home-screen app' : 'this Safari tab';
+    if (saveState.ok === false) {
+      el.className = 'storeline bad';
+      el.textContent = 'This phone is not keeping the settings. Is Safari in Private Browsing? Open Level from the home-screen icon instead.';
+      return;
+    }
+    el.className = 'storeline' + (standalone() ? '' : ' bad');
+    var t = R.savedAt ? 'Last saved ' + dayName(R.savedAt) + ' ' + hhmm(R.savedAt) + ' in ' + where + '.' : 'Nothing saved yet in ' + where + '.';
+    el.textContent = t + (standalone() ? '' : ' The home-screen app keeps its own settings, separate from Safari: set camp level from the home-screen icon.');
+  }
+  function useProfile(id) {
+    if (id === R.active) return;
+    R.active = id; S = active();
+    samples = []; ema = null; held = null; lastMove = performance.now();
+    save(); refreshAll();
+  }
+  function profRow() {
+    var row = $('profRow');
+    row.classList.toggle('hide', R.profiles.length < 2);
+    row.innerHTML = '';
+    R.profiles.forEach(function (p) {
+      var b = document.createElement('button');
+      b.textContent = p.name; if (p.id === R.active) b.className = 'on';
+      b.onclick = function () { useProfile(p.id); };
+      row.appendChild(b);
+    });
+  }
 
   /* ---- sensor and filter ----
      Raw angles (before camp level) at the phone's motion rate (about 60 a second on an iPhone). "Moving" from the
@@ -284,6 +383,7 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     var m = /[?&]sim=(-?[\d.]+),(-?[\d.]+)/.exec(location.search);
     if (m) sim = { p: parseFloat(m[1]), r: parseFloat(m[2]), moving: /[?&]moving/.test(location.search) };
     if (sim && /[?&]cal/.test(location.search)) { S.cal = { valid: true, offPitch: 0, offRoll: 0, at: Date.now() }; }
+    if (sim && /[?&]profiles/.test(location.search)) { R.profiles.push(fixProfile({ name: 'Trailer' })); R.profiles.push(fixProfile({ name: 'Forester', wheelbase: 2525 })); }
   })();
   function simTick() {
     var t = performance.now(), D = Math.PI / 180;
@@ -414,7 +514,7 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     }
     $('note').textContent = note;
     $('note').classList.toggle('hide', !noteOn);
-    $('ref').textContent = (S.cal.valid ? 'Level = camp level · set ' + dayName(S.cal.at) : 'Level = the phone’s own flat') +
+    $('ref').textContent = (R.profiles.length > 1 ? S.name + ' · ' : '') + (S.cal.valid ? 'Level = camp level · set ' + dayName(S.cal.at) : 'Level = the phone’s own flat') +
       ' · track ' + (S.trackMeasured ? 'measured' : 'NOT MEASURED (factory)');
 
     var canHold = !held && rd.kind === 'live';
@@ -452,6 +552,20 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     none: ['', '', ''], steps: ['Step 1', 'Step 2', 'Step 3'], board: ['One board', 'Nested pair', ''], ramp: ['Max lift', '', '']
   };
   function fillSettings() {
+    var pl = $('profSeg'); pl.innerHTML = '';
+    R.profiles.forEach(function (p) {
+      var b = document.createElement('button');
+      b.innerHTML = '<span></span><span class="small"></span>';
+      b.firstChild.textContent = p.name;
+      b.lastChild.textContent = p.cal.valid ? 'camp level ' + dayName(p.cal.at) : 'no camp level';
+      if (p.id === R.active) b.className = 'on';
+      b.onclick = function () { useProfile(p.id); };
+      pl.appendChild(b);
+    });
+    $('profDel').disabled = R.profiles.length < 2;
+    $('calProf').textContent = S.name;
+    storeLine();
+    profRow();
     seg('mountSeg', Object.keys(L.MOUNTS).map(function (k) { return [k, L.MOUNTS[k].label]; }), S.mount, function (k) {
       if (k !== S.mount) { S.mount = k; S.cal = { valid: false, offPitch: 0, offRoll: 0, at: 0 }; samples = []; ema = null; held = null; }
     });
@@ -480,6 +594,28 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
   $('wb').onchange = function () { S.wheelbase = num('wb', 1000, 5000, 2675); save(); fillSettings(); };
   $('tf').onchange = function () { S.trackF = num('tf', 800, 3000, 1505); save(); fillSettings(); };
   $('tr').onchange = function () { S.trackR = num('tr', 800, 3000, 1510); save(); fillSettings(); };
+  $('profAdd').onclick = function () {
+    var n = (prompt('Name for the new profile (e.g. Trailer, Forester):', '') || '').trim().slice(0, 20);
+    if (!n) return;
+    var copy = confirm('Copy the phone position, levellers and car figures from "' + S.name + '"? (The camp level is not copied: set it again in the new profile.)');
+    var p = fixProfile(copy ? Object.assign(clone(S), { id: null, name: n, cal: clone(DEF.cal) }) : { name: n });
+    p.id = newId();
+    R.profiles.push(p);
+    useProfile(p.id); save(); fillSettings();
+  };
+  $('profRen').onclick = function () {
+    var n = (prompt('Rename "' + S.name + '" to:', S.name) || '').trim().slice(0, 20);
+    if (!n) return;
+    S.name = n; save(); fillSettings(); render();
+  };
+  $('profDel').onclick = function () {
+    if (R.profiles.length < 2) return;
+    if (!confirm('Delete the profile "' + S.name + '" and its camp level? This cannot be undone.')) return;
+    R.profiles = R.profiles.filter(function (p) { return p.id !== S.id; });
+    R.active = R.profiles[0].id; S = active();
+    samples = []; ema = null; held = null;
+    save(); refreshAll();
+  };
   $('setBtn').onclick = function () { fillSettings(); $('setSheet').classList.add('open'); };
   $('setDone').onclick = function () { $('setSheet').classList.remove('open'); render(); };
   $('calReset').onclick = function () {
@@ -529,12 +665,13 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
 
   /* ---- night ---- */
   function applyNight() {
-    document.documentElement.classList.toggle('night', !!S.night);
-    $('nightBtn').textContent = S.night ? 'Day' : 'Night';
-    document.querySelector('meta[name=theme-color]').content = S.night ? '#010201' : '#040604';
+    document.documentElement.classList.toggle('night', !!R.night);
+    $('nightBtn').textContent = R.night ? 'Day' : 'Night';
+    document.querySelector('meta[name=theme-color]').content = R.night ? '#010201' : '#040604';
   }
-  $('nightBtn').onclick = function () { S.night = !S.night; save(); applyNight(); };
+  $('nightBtn').onclick = function () { R.night = !R.night; save(); applyNight(); };
 
+  function refreshAll() { applyNight(); fillSettings(); if (started) render(); }
   applyNight();
   fillSettings();
   if (sim && /[?&]go/.test(location.search)) begin();
