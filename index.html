@@ -185,11 +185,12 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
   </div>
 
   <div class="card">
-    <div class="field"><label>How the phone sits in the car</label><div class="seg col" id="mountSeg"></div></div>
+    <div class="field"><label>Phone position (leave on Automatic)</label><div class="seg col" id="mountSeg"></div></div>
     <div class="field" id="edgeField"><label>Which part of the phone points most to the front of the car</label><div class="seg" id="edgeSeg"></div></div>
-    <p>Changing how the phone sits clears the camp level, because it was taken with the phone the other way.
-      Any angle: put the phone in its spot (a mount, a pocket, the door bin), pick the edge facing the front, then
-      set camp level. Keep it in the same spot after that.</p>
+    <p>Automatic works out the phone's angle when you set camp level: flat, upright in a dash mount, or leaning.
+      It takes the top edge as the front when the phone lies flat, and the back (camera side) when it stands up
+      facing you. Only change these if the phone sits some other way round. Changing the position clears the camp
+      level.</p>
   </div>
 
   <div class="card">
@@ -241,7 +242,7 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     </div>
     <p style="margin-top:10px">Track is wheel centre to wheel centre across one axle. Wider wheels or spacers change it:
       measuring tyre centre to tyre centre is better. Close enough still works, the lift is just a little out.</p>
-    <div class="field"><label>How the phone sits in the car</label><div class="seg col" id="cMountSeg"></div></div>
+    <div class="field hide"><label>How the phone sits in the car</label><div class="seg col" id="cMountSeg"></div></div>
     <div class="field hide" id="cEdgeField"><label>Which part of the phone points most to the front of the car</label><div class="seg" id="cEdgeSeg"></div></div>
     <div class="storeline" id="carMsg"></div>
   </div>
@@ -273,7 +274,7 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
      storage: a camp level set in one does not show in the other. */
   var KEY = 'pradoLevel.v2', KEY_V1 = 'pradoLevel.v1';
   var DEF = {
-    mount: 'flat_top_front', frontEdge: 'top', tol: 0.3,
+    mount: 'auto', frontEdge: 'auto', tol: 0.3,
     wheelbase: 0, trackF: 0, trackR: 0, trackMeasured: false,   /* 0 = not set: the setup sheet asks */
     lev: { name: '', kind: 'none', h: [0, 0, 0] },
     cal: { valid: false, offPitch: 0, offRoll: 0, at: 0 }
@@ -287,7 +288,9 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     var out = clone(DEF);
     for (var k in p) if (k in out) out[k] = p[k];
     if (!L.MOUNTS[out.mount]) out.mount = DEF.mount;
-    if (!L.FRONT_EDGES[out.frontEdge]) out.frontEdge = 'top';
+    if (out.frontEdge !== 'auto' && !L.FRONT_EDGES[out.frontEdge]) out.frontEdge = 'auto';
+    /* 19 Dec 2026: Automatic is the default; a profile on a fixed position with no camp level moves to it. */
+    if (!L.MOUNTS[out.mount].any && !(out.cal && out.cal.valid)) { out.mount = 'auto'; out.frontEdge = 'auto'; }
     out.id = p.id || newId();
     out.name = (p.name || 'My car').slice(0, 20);
     return out;
@@ -404,13 +407,25 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     var g = Math.sqrt(acc[0] * acc[0] + acc[1] * acc[1] + acc[2] * acc[2]) / 9.80665;
     var rate = rot ? Math.sqrt(rot[0] * rot[0] + rot[1] * rot[1] + rot[2] * rot[2]) : 0;
     if (rate > MOVE_DPS || Math.abs(g - 1) > MOVE_G) lastMove = t;
-    var b, v = null;
-    if (L.MOUNTS[S.mount].any) {
-      if (!accSign) { needCal = false; badMount = false; samples.push({ t: t, v: null }); trim(t); return; }
-      v = L.unit([acc[0] * accSign, acc[1] * accSign, acc[2] * accSign]);
-      if (!S.cal.valid || !S.cal.up) { needCal = true; badMount = false; samples.push({ t: t, v: v }); trim(t); return; }
-      needCal = false;
-      b = L.bodyAny(v, S.cal.up, S.frontEdge);
+    var b, v = null, m = L.MOUNTS[S.mount];
+    if (m.any) {
+      var calUp = S.cal.valid && S.cal.up;
+      if (!calUp && m.auto) {
+        /* Automatic before camp level: up = the phone axis nearest straight up (flat or upright), rough until
+           camp level is set. The sign is a guess until the orientation angles have settled it. */
+        v = L.unit([acc[0] * (accSign || guessSign(acc)), acc[1] * (accSign || guessSign(acc)), acc[2] * (accSign || guessSign(acc))]);
+        var u0 = L.snapUp(v);
+        needCal = false;
+        b = L.bodyAny(v, u0, edgeFor(u0));
+        if (!accSign) v = null;   /* not good enough for a capture */
+        if (!b) { needCal = true; badMount = false; samples.push({ t: t, v: v }); trim(t); return; }
+      } else {
+        if (!accSign) { needCal = false; badMount = false; samples.push({ t: t, v: null }); trim(t); return; }
+        v = L.unit([acc[0] * accSign, acc[1] * accSign, acc[2] * accSign]);
+        if (!calUp) { needCal = true; badMount = false; samples.push({ t: t, v: v }); trim(t); return; }
+        needCal = false;
+        b = L.bodyAny(v, S.cal.up, S.cal.edge || edgeFor(S.cal.up));
+      }
     } else {
       needCal = false;
       b = L.toBody(acc, S.mount);
@@ -421,6 +436,13 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     ema = ema ? { pitch: ema.pitch + 0.08 * (a.pitch - ema.pitch), roll: ema.roll + 0.08 * (a.roll - ema.roll) } : a;
     samples.push({ t: t, p: a.pitch, r: a.roll, v: v });
     trim(t);
+  }
+  function edgeFor(up) { return S.frontEdge === 'auto' || !L.FRONT_EDGES[S.frontEdge] ? L.autoEdge(up) : S.frontEdge; }
+  /* Sign guess when the orientation angles have not said yet: assume the phone is screen-up or standing up. */
+  function guessSign(a) {
+    var i = 0;
+    for (var j = 1; j < 3; j++) if (Math.abs(a[j]) > Math.abs(a[i])) i = j;
+    return i === 0 ? 1 : a[i] < 0 ? -1 : 1;
   }
   function trim(t) { while (samples.length && samples[0].t < t - 4000) samples.shift(); }
   /* Average up vector over the last span ms (any angle capture). */
@@ -439,12 +461,16 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
   /* What the screen shows now: {kind: 'live'|'settling'|'quiet'|'badmount', raw:{pitch,roll}} */
   function reading(now) {
     if (!lastEvent || now - lastEvent > QUIET_MS) return { kind: 'quiet' };
-    if (L.MOUNTS[S.mount].any && !accSign) return { kind: 'nosign' };
+    if (L.MOUNTS[S.mount].any && !accSign && !(L.MOUNTS[S.mount].auto && !(S.cal.valid && S.cal.up))) return { kind: 'nosign' };
     if (needCal) return { kind: 'needcal' };
     if (badMount) return { kind: 'badmount' };
     var settled = now - lastMove >= SETTLE_MS;
-    if (settled) { var a = settledAvg(now, AVG_MS); if (a) return { kind: 'live', raw: a }; }
-    return { kind: 'settling', raw: ema };
+    var out = { kind: 'settling', raw: ema };
+    if (settled) { var a = settledAvg(now, AVG_MS); if (a) out = { kind: 'live', raw: a }; }
+    /* Automatic before camp level: a phone leaning in a mount reads its lean as tilt. Past 5 degrees that is
+       almost certainly the mount, not the ground, so ask for camp level instead of saying "too steep". */
+    if (L.MOUNTS[S.mount].auto && !(S.cal.valid && S.cal.up) && out.raw && (Math.abs(out.raw.pitch) > 5 || Math.abs(out.raw.roll) > 5)) return { kind: 'needcal' };
+    return out;
   }
 
   function onMotion(e) {
@@ -463,11 +489,12 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     if (sim && /[?&]profiles/.test(location.search)) { R.profiles.push(fixProfile({ name: 'Trailer' })); R.profiles.push(fixProfile({ name: 'Forester', wheelbase: 2525 })); }
   })();
   function simTick() {
-    if (L.MOUNTS[S.mount].any) return;
+    if (L.MOUNTS[S.mount].any && !L.MOUNTS[S.mount].auto) return;
+    accSign = -1;
     var t = performance.now(), D = Math.PI / 180;
     var p = sim.p * D, r = sim.r * D;
     var body = [-Math.sin(p), -Math.cos(p) * Math.sin(r), Math.cos(p) * Math.cos(r)];
-    var m = L.MOUNTS[S.mount], ey = [m.up[1] * m.fwd[2] - m.up[2] * m.fwd[1], m.up[2] * m.fwd[0] - m.up[0] * m.fwd[2], m.up[0] * m.fwd[1] - m.up[1] * m.fwd[0]];
+    var m = L.MOUNTS[L.MOUNTS[S.mount].auto ? 'flat_top_front' : S.mount], ey = [m.up[1] * m.fwd[2] - m.up[2] * m.fwd[1], m.up[2] * m.fwd[0] - m.up[0] * m.fwd[2], m.up[0] * m.fwd[1] - m.up[1] * m.fwd[0]];
     var ph = [0, 1, 2].map(function (i) { return (body[0] * m.fwd[i] + body[1] * ey[i] + body[2] * m.up[i]) * -9.80665; });
     onSample(t, ph, sim.moving ? [5, 0, 0] : [0, 0, 0]);
   }
@@ -672,7 +699,10 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
       if (k !== S.mount) { S.mount = k; S.cal = { valid: false, offPitch: 0, offRoll: 0, at: 0 }; samples = []; ema = null; held = null; }
     });
     $('edgeField').classList.toggle('hide', !L.MOUNTS[S.mount].any);
-    seg('edgeSeg', Object.keys(L.FRONT_EDGES).map(function (k) { return [k, L.FRONT_EDGES[k].label]; }), S.frontEdge, function (k) { S.frontEdge = k; ema = null; samples = []; });
+    seg('edgeSeg', [['auto', 'Automatic']].concat(Object.keys(L.FRONT_EDGES).map(function (k) { return [k, L.FRONT_EDGES[k].label]; })), S.frontEdge, function (k) {
+      S.frontEdge = k; ema = null; samples = [];
+      if (S.cal.valid && S.cal.up) S.cal.edge = edgeFor(S.cal.up);
+    });
     seg('tolSeg', [[0.2, '0.2°'], [0.3, '0.3°'], [0.5, '0.5°']], S.tol, function (v) { S.tol = v; });
     seg('kindSeg', [['none', 'mm only'], ['steps', 'Steps'], ['board', 'Boards'], ['ramp', 'Ramp']], S.lev.kind, function (v) { S.lev.kind = v; });
     seg('trackSeg', [[false, 'Spec sheet'], [true, 'Measured']], S.trackMeasured, function (v) { S.trackMeasured = v; });
@@ -690,7 +720,7 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
       ? 'Set ' + dayName(S.cal.at) + ' at ' + hhmm(S.cal.at) + ' (offset pitch ' + S.cal.offPitch.toFixed(2) + '°, roll ' + S.cal.offRoll.toFixed(2) + '°). Set it again if the phone mount moves.'
       : 'Not set. Until it is, "level" means the phone’s own flat, which can be out by a degree or more. Park on ground you have checked with a spirit level and capture it once.';
     $('calReset').classList.toggle('hide', !S.cal.valid);
-    $('mountWords').textContent = L.MOUNTS[S.mount].label.toLowerCase();
+    $('mountWords').textContent = L.MOUNTS[S.mount].auto ? 'flat, upright in a mount or leaning, as long as it stays put' : L.MOUNTS[S.mount].label.toLowerCase();
   }
   function num(id, lo, hi, dflt) { var v = parseInt($(id).value, 10); return v >= lo && v <= hi ? v : dflt; }
   ['h0', 'h1', 'h2'].forEach(function (id, i) { $(id).onchange = function () { S.lev.h[i] = num(id, 0, 500, 0); save(); fillSettings(); }; });
@@ -802,7 +832,7 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
   }
   var carEdge = 'top';
   function carMountSeg() {
-    $('cEdgeField').classList.toggle('hide', !L.MOUNTS[carMount].any);
+    /* the setup sheet no longer asks (Automatic); kept for a later advanced view */
     var ee = $('cEdgeSeg'); ee.innerHTML = '';
     Object.keys(L.FRONT_EDGES).forEach(function (k) {
       var b = document.createElement('button'); b.textContent = L.FRONT_EDGES[k].label; if (k === carEdge) b.className = 'on';
@@ -849,7 +879,7 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     clearInterval(capT);
     capT = setInterval(function () {
       var now = performance.now(), rd = reading(now);
-      if (rd.kind === 'nosign') { $('calState').textContent = 'Tilt the phone a little by hand, then put it back'; $('calRing').className = 'ring warn'; return; }
+      if (rd.kind === 'nosign' || (L.MOUNTS[S.mount].any && !accSign)) { $('calState').textContent = 'Tilt the phone a little by hand, then put it back'; $('calRing').className = 'ring warn'; return; }
       if (rd.kind === 'quiet' || (rd.kind === 'badmount' && !L.MOUNTS[S.mount].any)) {
         $('calState').textContent = rd.kind === 'quiet' ? 'No motion readings' : 'Phone not sitting the way Settings says';
         $('calRing').className = 'ring warn'; return;
@@ -865,12 +895,12 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
       if (L.MOUNTS[S.mount].any) {
         var up = upAvg(now, 3000);
         if (!up) { $('calState').textContent = 'Not enough readings. Try again.'; $('calGo').disabled = false; return; }
-        var e = L.FRONT_EDGES[S.frontEdge].v, k = L.dot(e, up);
+        var edge = edgeFor(up), e = L.FRONT_EDGES[edge].v, k = L.dot(e, up);
         if (1 - k * k < 0.25) {
-          $('calState').textContent = 'The ' + L.FRONT_EDGES[S.frontEdge].label.toLowerCase() + ' points nearly straight up or down, so it cannot show the front. Pick another edge in Settings. Not saved.';
+          $('calState').textContent = 'The ' + L.FRONT_EDGES[edge].label.toLowerCase() + ' points nearly straight up or down, so it cannot show the front. Pick another edge in Settings. Not saved.';
           $('calRing').className = 'ring warn'; $('calGo').disabled = false; return;
         }
-        S.cal = { valid: true, offPitch: 0, offRoll: 0, up: up, at: Date.now() };
+        S.cal = { valid: true, offPitch: 0, offRoll: 0, up: up, edge: edge, at: Date.now() };
         samples = []; ema = null; held = null; save();
         $('calNum').textContent = 'SAVED'; $('calRing').className = 'ring';
         $('calState').textContent = 'Camp level and phone angle saved';

@@ -15,6 +15,9 @@
      y to the top of the screen, z out of the screen. Each mount names the phone axis that points UP and the one
      that points to the FRONT of the car; left = up x front (right-handed: x forward, y left, z up). */
   var MOUNTS = {
+    /* Automatic (19 Dec 2026, the default): like "any angle", but the front is guessed (see autoEdge) and, before
+       camp level is set, up is taken as the phone axis nearest to straight up. */
+    auto: { any: true, auto: true, label: 'Automatic (recommended)' },
     flat_top_front: { up: [0, 0, 1], fwd: [0, 1, 0], label: 'Lying flat, screen up, top of the phone to the front' },
     flat_top_rear: { up: [0, 0, 1], fwd: [0, -1, 0], label: 'Lying flat, screen up, top of the phone to the back' },
     upright_facing_you: { up: [0, 1, 0], fwd: [0, 0, -1], label: 'Upright in a dash mount, screen facing you' },
@@ -71,6 +74,16 @@
     if (dot(n, up) < 0.7) return null;
     var left = cross(up, f);
     return [dot(n, f), dot(n, left), dot(n, up)];
+  }
+  /* Automatic front: a phone lying mostly flat has its top edge to the front; a phone standing mostly upright
+     (a dash mount) faces the people, so its back (camera side) is to the front. up = the phone's up as a unit vector. */
+  function autoEdge(up) { return Math.abs(up[2]) >= 0.7 ? 'top' : 'back'; }
+  /* Before camp level: the phone axis nearest to up, as a unit vector (n is the reading, pointing up). */
+  function snapUp(n) {
+    var i = 0;
+    for (var j = 1; j < 3; j++) if (Math.abs(n[j]) > Math.abs(n[i])) i = j;
+    var u = [0, 0, 0]; u[i] = n[i] < 0 ? -1 : 1;
+    return u;
   }
   function unit(a) { var l = Math.sqrt(dot(a, a)); return l > 0 ? [a[0] / l, a[1] / l, a[2] / l] : null; }
 
@@ -152,7 +165,7 @@
 
   var api = {
     FL: FL, FR: FR, RL: RL, RR: RR, MOUNTS: MOUNTS, FRONT_EDGES: FRONT_EDGES,
-    upFromOrientation: upFromOrientation, bodyAny: bodyAny, unit: unit, dot: dot,
+    upFromOrientation: upFromOrientation, bodyAny: bodyAny, unit: unit, dot: dot, autoEdge: autoEdge, snapUp: snapUp,
     toBody: toBody, angles: angles, correct: correct, turnaround: turnaround, round5: round5,
     lifts: lifts, maxLift: maxLift, advice: advice, pitchWords: pitchWords, rollWords: rollWords,
     WHEEL_NAMES: ['FRONT LEFT', 'FRONT RIGHT', 'REAR LEFT', 'REAR RIGHT']

@@ -87,5 +87,15 @@ var u = L.upFromOrientation(0, 0); check(near(u[2], 1, 1e-9), 'orientation flat'
 u = L.upFromOrientation(90, 0); check(near(u[1], 1, 1e-9), 'orientation upright');
 u = L.upFromOrientation(0, 30); check(near(u[0], -0.5, 1e-9) && near(u[2], Math.cos(30 * D), 1e-9), 'orientation gamma');
 
+/* automatic front edge */
+check(L.autoEdge([0, 0.1, 0.99]) === 'top', 'flat phone: top edge to the front');
+check(L.autoEdge([0, 0.95, 0.3]) === 'back', 'dash mount: back to the front');
+check(L.snapUp([0.1, 0.9, -0.3]).join() === '0,1,0' && L.snapUp([0, 0.2, -0.97]).join() === '0,0,-1', 'snap up');
+/* dash mount leaning back 15 degrees, automatic edge from the captured up: car nose down 2, left down 1 */
+var M3 = mul(rot('y', -75), T(T(P0)));   /* top edge up, screen facing the back of the car, leaning back 15 */
+var up3 = L.unit(mv(T(M3), reaction(0, 0)));
+var a3 = L.angles(L.bodyAny(L.unit(mv(T(M3), reaction(2, 1))), up3, L.autoEdge(up3)));
+check(L.autoEdge(up3) === 'back' && near(a3.pitch, 2, 0.001) && near(a3.roll, 1, 0.001), 'dash mount automatic ' + L.autoEdge(up3) + ' ' + a3.pitch.toFixed(3) + ' ' + a3.roll.toFixed(3));
+
 console.log((n - fails) + '/' + n + ' checks passed');
 process.exit(fails ? 1 : 0);
