@@ -109,6 +109,12 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
 .levgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px}
 .levgrid small{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
 .levrm{margin-top:10px;background:none;border:0;color:var(--warn);font:inherit;font-size:14px;text-decoration:underline;padding:6px 0}
+.campgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px}
+.campgrid > div{min-width:0;border:1.5px solid var(--border);border-radius:12px;padding:10px}
+.campbig{font-size:64px;margin:10px 0 4px}
+.campmid{font-size:40px;margin:8px 0 2px}
+.campline{font-size:14px;color:var(--muted);margin-top:6px;line-height:1.4}
+.campwarn{color:var(--warn)}.campalert{color:var(--alert)}
 .srclink{display:block;color:var(--text);margin-top:6px;text-decoration:underline;text-underline-offset:2px}
 .capture{font:900 56px/1 'Doto',monospace;text-align:center;margin:18px 0 8px}
 </style>
@@ -117,6 +123,7 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
 
 <div class="top">
   <h1>LEVEL</h1>
+  <button class="iconbtn hide" id="campBtn" aria-label="Camp status">Camp</button>
   <button class="iconbtn" id="nightBtn" aria-label="Day or night colours">Night</button>
   <button class="iconbtn" id="setBtn" aria-label="Settings">Settings</button>
 </div>
@@ -227,9 +234,39 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
       wheels, offset rims or spacers change it, so measuring tyre centre to tyre centre is better: then tick Measured.</p>
   </div>
 
+  <div class="card">
+    <div class="cap">Camping node</div>
+    <div class="field"><label>Does this car have one?</label><div class="seg" id="campSeg"></div></div>
+    <div class="field" id="campHostField"><label>Its address</label><input type="text" id="campHost" maxlength="64" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="192.168.4.1"></div>
+    <p>A Camping ESP32 node in the car shares its battery, fridge and water readings. On Android (Chrome) the Camp
+      button reads it here once the phone is on the car's Wi-Fi: allow "devices on your local network" when Chrome asks.
+      iPhones can't read it from this app (Safari blocks it), so Camp opens the node's own page instead.</p>
+  </div>
+
   <p class="small" style="padding:0 4px">Everything stays on this phone. Read-only advice: check with a spirit level
     before you trust it for anything that matters. It does not tell you when to stop while driving onto levellers:
     get out and check, or use a spotter.</p>
+</div>
+
+<div class="sheet" id="campSheet">
+  <div class="top"><h2 style="flex:1;margin:0">Camp</h2><button class="iconbtn" id="campDone">Done</button></div>
+  <div class="card"><div class="row"><span class="cap" id="campState">Not connected</span><span class="small" id="campAge"></span></div>
+    <p class="campline" id="campMsg"></p>
+    <button class="btn" id="campGo" style="margin-top:10px">Connect</button>
+    <a class="srclink hide" id="campLink" target="_blank" rel="noopener">Open the camp page</a></div>
+  <div id="campData" class="hide">
+    <div class="card"><div class="cap">Aux battery</div>
+      <div class="row"><span><span class="num campbig" id="cSoc">--</span><span class="unit">%</span></span><span class="small" id="cSocState"></span></div>
+      <div class="campline" id="cBatt"></div></div>
+    <div class="card"><div class="cap">Fridge</div>
+      <div class="campgrid">
+        <div><div class="cap" style="font-size:11.5px">Big side</div><div class="num campmid" id="cF1">--</div><div class="campline">°C</div></div>
+        <div><div class="cap" style="font-size:11.5px">Small side</div><div class="num campmid" id="cF2">--</div><div class="campline">°C</div></div>
+      </div></div>
+    <div class="card"><div class="cap">Water</div><div class="campline" id="cWater" style="font-size:16px;color:var(--text)"></div></div>
+    <div class="card"><div class="cap">Also</div><div class="campline" id="cOther"></div></div>
+  </div>
+  <p class="small" style="padding:0 4px">Read-only. The phone only reads the node while this screen is open, and nothing is saved.</p>
 </div>
 
 <!-- First run, or a new profile with no car figures -->
@@ -278,7 +315,8 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
   var DEF = {
     mount: 'auto', frontEdge: 'auto', tol: 0.3,
     wheelbase: 0, trackF: 0, trackR: 0, trackMeasured: false,   /* 0 = not set: the setup sheet asks */
-    levs: [],   /* every leveller carried (19 Dec 2026); was lev, one set only */
+    levs: [],
+    camp: false, campHost: '192.168.4.1',   /* Camping node in this car (19 Dec 2026) */   /* every leveller carried (19 Dec 2026); was lev, one set only */
     cal: { valid: false, offPitch: 0, offRoll: 0, at: 0 }
   };
   var $ = function (id) { return document.getElementById(id); };
@@ -328,6 +366,8 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     /* One leveller set (lev) becomes the list of what you carry (levs). */
     if (!Array.isArray(p.levs) && p.lev && p.lev.kind && p.lev.kind !== 'none') out.levs = [p.lev];
     out.levs = (Array.isArray(out.levs) ? out.levs : []).slice(0, 12).map(fixLev);
+    out.camp = !!out.camp;
+    out.campHost = /^[A-Za-z0-9.-]{1,64}(:\d{1,5})?$/.test(out.campHost || '') ? out.campHost : DEF.campHost;
     out.id = p.id || newId();
     out.name = (p.name || 'My car').slice(0, 20);
     return out;
@@ -734,6 +774,10 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     seg('tolSeg', [[0.2, '0.2°'], [0.3, '0.3°'], [0.5, '0.5°']], S.tol, function (v) { S.tol = v; });
     fillLevs();
     seg('trackSeg', [[false, 'Spec sheet'], [true, 'Measured']], S.trackMeasured, function (v) { S.trackMeasured = v; });
+    seg('campSeg', [[false, 'No'], [true, 'Yes']], S.camp, function (v) { S.camp = v; });
+    $('campHostField').classList.toggle('hide', !S.camp);
+    $('campHost').value = S.campHost;
+    $('campBtn').classList.toggle('hide', !S.camp);
     $('wb').value = S.wheelbase || ''; $('tf').value = S.trackF || ''; $('tr').value = S.trackR || '';
     $('calWords').textContent = S.cal.valid
       ? 'Set ' + dayName(S.cal.at) + ' at ' + hhmm(S.cal.at) + '. Set it again if the phone or its mount moves.'
@@ -834,6 +878,91 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     $('levAdd').disabled = S.levs.length >= 12;
   }
   $('levAdd').onclick = function () { addLev(fixLev({ preset: 'custom', name: 'My leveller', kind: 'board', qty: 2 })); save(); fillSettings(); };
+  /* ---- Camp status (19 Dec 2026): reads the Camping node's /api/v1/telemetry while the Camp screen is open.
+     Chrome 142+ lets this https page read a device on the local network after a one-time prompt
+     (targetAddressSpace 'local'); the node allows only this site's origin. Safari blocks it as mixed content,
+     so iPhones get a link to the node's own page. Position fields in the reply are never shown or kept. */
+  var IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  var campTimer = null, campLast = null, campBusy = false;
+  function campBase() { return 'http://' + S.campHost; }
+  function campSet(state, msg, cls) {
+    $('campState').textContent = state; $('campState').className = 'cap' + (cls ? ' ' + cls : '');
+    $('campMsg').textContent = msg || '';
+  }
+  function f1(v, d) { return v === null || v === undefined || !isFinite(v) ? '--' : (+v).toFixed(d); }
+  function fin(v) { return typeof v === 'number' && isFinite(v); }
+  function campShow(d) {
+    $('campData').classList.remove('hide');
+    var ok = d.remote_12v_ok && fin(d.remote_soc_percent);
+    $('cSoc').textContent = ok ? Math.round(d.remote_soc_percent) : '--';
+    var soc = ok ? d.remote_soc_percent : null;
+    $('cSocState').textContent = !ok ? 'no battery reading' : soc <= 30 ? 'LOW' : soc <= 50 ? 'getting low' : '';
+    $('cSocState').className = 'small' + (ok && soc <= 30 ? ' campalert' : ok && soc <= 50 ? ' campwarn' : '');
+    var a = d.remote_current_a, ttg = d.remote_time_to_go_min, parts = [];
+    if (ok) {
+      parts.push(f1(d.remote_voltage_v, 2) + ' V');
+      if (fin(a)) parts.push((a > 0 ? '+' : '') + f1(a, 1) + ' A ' + (a > 0.05 ? 'charging' : a < -0.05 ? 'in use' : 'resting'));
+      if (fin(ttg) && ttg > 0 && ttg < 14400 && a < -0.05) parts.push('about ' + Math.floor(ttg / 60) + ' h ' + (ttg % 60) + ' min left');
+    }
+    if (fin(d.starter_voltage_v)) parts.push('starter ' + f1(d.starter_voltage_v, 2) + ' V');
+    $('cBatt').textContent = parts.join(' · ');
+    var tC = function (v) { return fin(v) ? (v < 0 ? '-' : '') + fmt1(v) : '--'; };   /* fmt1: dot in the body face */
+    $('cF1').innerHTML = tC(d.fridge_probe_1_c);
+    $('cF2').innerHTML = tC(d.fridge_probe_2_c);
+    $('cWater').textContent = d.water_state === 'not_fitted' ? 'Water sensor not fitted' :
+      fin(d.water_l) ? f1(d.water_l, 0) + ' L of ' + (d.water_capacity_l || 60) + ' L (' + f1(d.water_pct, 0) + ' %)' : 'No water reading';
+    var o = [];
+    if (fin(d.in_car_c)) o.push('In the car ' + f1(d.in_car_c, 1) + ' °C');
+    if (fin(d.outside_c)) o.push('outside ' + f1(d.outside_c, 1) + ' °C');
+    if (fin(d.batt_temp_c)) o.push('battery ' + f1(d.batt_temp_c, 1) + ' °C');
+    $('cOther').textContent = o.join(' · ') || 'Nothing else reporting';
+  }
+  function campTick() {
+    if (campBusy) return;
+    campBusy = true;
+    var ctl = window.AbortController ? new AbortController() : null;
+    var to = setTimeout(function () { if (ctl) ctl.abort(); }, 4000);
+    fetch(campBase() + '/api/v1/telemetry', { cache: 'no-store', signal: ctl ? ctl.signal : undefined,
+      targetAddressSpace: /^(127\.|localhost)/.test(S.campHost) ? 'loopback' : 'local' })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (d) {
+        if (!d || d.schema !== 'wg.telemetry.v1') throw new Error('not a camping node');
+        delete d.position_lat; delete d.position_lon;
+        campLast = Date.now(); campShow(d);
+        campSet('Live · camping node', '', '');
+        $('campGo').classList.add('hide');
+      })
+      .catch(function () {
+        if (campLast && Date.now() - campLast < 30000) { campSet('Stale · retrying', 'Lost the node for a moment.', 'campwarn'); return; }
+        campSet('Can’t reach the camping node', 'Join the car’s Wi-Fi (the Camping network), then tap Try again. If Chrome asks about devices on your local network, allow it.', 'campwarn');
+        $('campGo').textContent = 'Try again'; $('campGo').classList.remove('hide');
+      })
+      .then(function () { clearTimeout(to); campBusy = false; campAge(); });
+  }
+  function campAge() { $('campAge').textContent = campLast ? 'updated ' + Math.round((Date.now() - campLast) / 1000) + ' s ago' : ''; }
+  function campOpen() {
+    $('campSheet').classList.add('open');
+    $('campLink').href = campBase() + '/dashboard';
+    if (IOS) {
+      campSet('iPhone', 'Safari won’t let this app read the camping node. Join the car’s Wi-Fi and open its own page:', '');
+      $('campGo').classList.add('hide'); $('campLink').classList.remove('hide'); $('campData').classList.add('hide');
+      return;
+    }
+    $('campLink').classList.add('hide');
+    if (!campLast) { campSet('Connecting', ''); $('campData').classList.add('hide'); }
+    campTick();   /* from the tap, so Chrome can ask for local network access */
+    clearInterval(campTimer);
+    campTimer = setInterval(function () { if (!document.hidden) campTick(); else campAge(); }, 5000);
+  }
+  function campClose() { $('campSheet').classList.remove('open'); clearInterval(campTimer); campTimer = null; }
+  $('campBtn').onclick = campOpen;
+  $('campDone').onclick = campClose;
+  $('campGo').onclick = function () { campLast = null; campSet('Connecting', ''); campTick(); };
+  $('campHost').onchange = function () {
+    var v = $('campHost').value.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+    if (/^[A-Za-z0-9.-]{1,64}(:\d{1,5})?$/.test(v)) { S.campHost = v; campLast = null; save(); }
+    fillSettings();
+  };
   function num(id, lo, hi, dflt) { var v = parseInt($(id).value, 10); return v >= lo && v <= hi ? v : dflt; }
   $('wb').onchange = function () { S.wheelbase = num('wb', 1000, 5000, S.wheelbase); save(); fillSettings(); };
   $('tf').onchange = function () { S.trackF = num('tf', 800, 3000, S.trackF); save(); fillSettings(); };
@@ -866,7 +995,7 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
      Camp levels never travel. Bringing in: a profile with the same name gets the levellers, car figures and
      tolerance and keeps this phone's own position and camp level; a new name is added with no camp level. */
   var CODE_PREFIX = 'CAMPLEVEL1:';
-  var SHARE_KEYS = ['mount', 'frontEdge', 'tol', 'wheelbase', 'trackF', 'trackR', 'trackMeasured', 'levs'];
+  var SHARE_KEYS = ['mount', 'frontEdge', 'tol', 'wheelbase', 'trackF', 'trackR', 'trackMeasured', 'levs', 'camp', 'campHost'];
   function shareMsg(t, bad) { var el = $('shareMsg'); el.textContent = t; el.className = 'storeline' + (bad ? ' bad' : ''); }
   function makeCode() {
     var out = { v: 1, profiles: R.profiles.map(function (p) {
@@ -919,7 +1048,7 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     var firstNew = null;
     plan.forEach(function (x) {
       var f = fixProfile(Object.assign({}, x.p, { name: x.name }));
-      if (x.have) { ['tol', 'wheelbase', 'trackF', 'trackR', 'trackMeasured', 'levs'].forEach(function (k) { x.have[k] = f[k]; }); }
+      if (x.have) { ['tol', 'wheelbase', 'trackF', 'trackR', 'trackMeasured', 'levs', 'camp', 'campHost'].forEach(function (k) { x.have[k] = f[k]; }); }
       else { f.id = newId(); f.cal = clone(DEF.cal); R.profiles.push(f); if (!firstNew) firstNew = f.id; }
     });
     var kept = R.profiles.filter(function (q) { return !blank(q); });
