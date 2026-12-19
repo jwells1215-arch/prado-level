@@ -1,11 +1,17 @@
-# Prado Level
+# Camp Level
 
-Camp levelling on an iPhone using the phone's own motion sensors: the lift needed at each wheel, pitch and roll,
-and LEVEL within a set tolerance. A home-screen web page that works offline once opened. Nothing leaves the phone;
-settings stay in the browser.
+Camp levelling on a phone using its own motion sensors: the lift needed at each wheel, pitch and roll, and LEVEL
+within a set tolerance. Works for any car: enter its wheelbase and track on first open. A home-screen web page that
+works offline once opened. Nothing leaves the phone; settings stay in the browser.
 
-Open the page in Safari, Share > Add to Home Screen, tap Start and allow motion access. Set camp level once on
-ground you have checked with a spirit level.
+1. Open the page in Safari (iPhone) or Chrome (Android). On iPhone: Share > Add to Home Screen, then open it from
+   the home-screen icon (it keeps its own settings, separate from Safari).
+2. Enter the car's name, wheelbase and track (spec sheet or owner's manual), and how the phone sits in the car.
+3. Tap Start and allow motion access.
+4. Park where you call level (check with a spirit level), then Settings > Set camp level here.
+
+Profiles keep a camp level, phone position, levellers and car figures each. Settings > Share sends a code with the
+profiles and levellers (not camp levels) to another phone.
 
 Read-only advice on a screen. Check with a spirit level before you rely on it.
 

@@ -10,7 +10,7 @@
 <meta name="theme-color" content="#040604">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
-<title>Prado Level</title>
+<title>Camp Level</title>
 <!--
   Camp levelling on the phone (19 Dec 2026). The dash's Camp > Level plan (docs/P4_LEVEL_DESIGN.md, approved
   14 Dec) driven by the phone's own motion sensors, for use before the dash's tilt sensor is fitted and as a backup.
@@ -89,6 +89,8 @@ body{padding:max(12px,env(safe-area-inset-top)) 12px max(16px,env(safe-area-inse
 .seg button.on{background:var(--checked);color:var(--seltext);border-color:var(--checked)}
 .seg.col{flex-direction:column}
 .seg.col button{text-align:left}
+textarea{width:100%;border-radius:12px;border:1.5px solid var(--border);background:var(--segoff);color:var(--text);
+  font:400 14px ui-monospace,monospace;padding:10px 12px;-webkit-user-select:text;user-select:text;resize:vertical}
 input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;border:1.5px solid var(--border);background:var(--segoff);
   color:var(--text);font:500 18px 'Space Grotesk',sans-serif;padding:0 12px;-webkit-user-select:text;user-select:text}
 .trio{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
@@ -165,6 +167,17 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
   </div>
 
   <div class="card">
+    <div class="cap">Share with another phone</div>
+    <p style="margin-top:8px">Sends the profile names, levellers, car figures, phone position and tolerance as a
+      code. Camp levels are not sent: each phone sits a little differently, so set camp level on each phone.</p>
+    <div class="seg"><button id="shareBtn">Send settings</button><button id="copyBtn">Copy code</button></div>
+    <div class="field"><label>Bring in settings from another phone</label>
+      <textarea id="pasteBox" rows="3" placeholder="Paste the code here"></textarea></div>
+    <div class="seg"><button id="pasteBtn">Paste</button><button id="importBtn">Bring in</button></div>
+    <div class="storeline" id="shareMsg"></div>
+  </div>
+
+  <div class="card">
     <div class="cap">Camp level · <span id="calProf"></span></div>
     <p style="margin-top:8px" id="calWords"></p>
     <button class="btn primary" id="calBtn">Set camp level here</button>
@@ -202,12 +215,33 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
       <div><input type="number" inputmode="numeric" id="tr"><small>Rear track mm</small></div>
     </div>
     <div class="field"><label>Track widths</label><div class="seg" id="trackSeg"></div></div>
-    <p>2675 / 1505 / 1510 are the factory KZJ95R figures. The -22 offset wheels make the track wider: measure
-      tyre centre to tyre centre and tick Measured.</p>
+    <p>From the car's spec sheet or owner's manual. Track is wheel centre to wheel centre across one axle. Wider
+      wheels, offset rims or spacers change it, so measuring tyre centre to tyre centre is better: then tick Measured.</p>
   </div>
 
   <p class="small" style="padding:0 4px">Everything stays on this phone. Read-only advice: check with a spirit level
-    before you trust it for anything that matters. KEEP GOING / STOP while driving onto the levellers stays on the dash.</p>
+    before you trust it for anything that matters. It does not tell you when to stop while driving onto levellers:
+    get out and check, or use a spotter.</p>
+</div>
+
+<!-- First run, or a new profile with no car figures -->
+<div class="sheet" id="carSheet">
+  <div class="top"><h2 style="flex:1;margin:0">Set up your car</h2><button class="iconbtn hide" id="carCancel">Cancel</button></div>
+  <div class="card">
+    <p>The lift at each wheel comes from how far apart the wheels are, so the page needs three figures for this car.
+      They are on the car's spec sheet or in the owner's manual (search the model and "wheelbase" and "track").</p>
+    <div class="field"><label>Car name</label><input type="text" id="cName" maxlength="20" placeholder="e.g. Prado, Ranger, Hilux"></div>
+    <div class="trio">
+      <div><input type="number" inputmode="numeric" id="cWb"><small>Wheelbase mm</small></div>
+      <div><input type="number" inputmode="numeric" id="cTf"><small>Front track mm</small></div>
+      <div><input type="number" inputmode="numeric" id="cTr"><small>Rear track mm (blank = same)</small></div>
+    </div>
+    <p style="margin-top:10px">Track is wheel centre to wheel centre across one axle. Wider wheels or spacers change it:
+      measuring tyre centre to tyre centre is better. Close enough still works, the lift is just a little out.</p>
+    <div class="field"><label>How the phone sits in the car</label><div class="seg col" id="cMountSeg"></div></div>
+    <div class="storeline" id="carMsg"></div>
+  </div>
+  <button class="btn primary" id="carSave">Save</button>
 </div>
 
 <!-- Capture camp level -->
@@ -236,7 +270,7 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
   var KEY = 'pradoLevel.v2', KEY_V1 = 'pradoLevel.v1';
   var DEF = {
     mount: 'flat_top_front', tol: 0.3,
-    wheelbase: 2675, trackF: 1505, trackR: 1510, trackMeasured: false,
+    wheelbase: 0, trackF: 0, trackR: 0, trackMeasured: false,   /* 0 = not set: the setup sheet asks */
     lev: { name: '', kind: 'none', h: [0, 0, 0] },
     cal: { valid: false, offPitch: 0, offRoll: 0, at: 0 }
   };
@@ -250,7 +284,7 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     for (var k in p) if (k in out) out[k] = p[k];
     if (!L.MOUNTS[out.mount]) out.mount = DEF.mount;
     out.id = p.id || newId();
-    out.name = (p.name || 'Prado').slice(0, 20);
+    out.name = (p.name || 'My car').slice(0, 20);
     return out;
   }
   function fixRoot(r) {
@@ -259,7 +293,7 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     root.active = root.profiles.some(function (p) { return p.id === r.active; }) ? r.active : root.profiles[0].id;
     return root;
   }
-  function freshRoot() { var p = fixProfile({ name: 'Prado' }); return { v: 2, night: false, active: p.id, profiles: [p], savedAt: 0 }; }
+  function freshRoot() { var p = fixProfile({ name: 'My car' }); return { v: 2, night: false, active: p.id, profiles: [p], savedAt: 0 }; }
   function loadLocal() {
     try {
       var r = fixRoot(JSON.parse(localStorage.getItem(KEY) || 'null'));
@@ -304,6 +338,7 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
       };
     });
   }
+  function needsCarSim() { return !(S.wheelbase >= 1000 && S.trackF >= 800); }
   function standalone() { return navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches); }
   function storeLine() {
     var el = $('storeLine'); if (!el) return;
@@ -380,6 +415,7 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
 
   /* ?sim=pitch,roll: a sample reading for checking the layout off the car. Labelled SAMPLE · NOT LIVE. */
   (function () {
+    if (/[?&]sim=/.test(location.search) && needsCarSim()) { S.wheelbase = 2675; S.trackF = 1505; S.trackR = 1510; }
     var m = /[?&]sim=(-?[\d.]+),(-?[\d.]+)/.exec(location.search);
     if (m) sim = { p: parseFloat(m[1]), r: parseFloat(m[2]), moving: /[?&]moving/.test(location.search) };
     if (sim && /[?&]cal/.test(location.search)) { S.cal = { valid: true, offPitch: 0, offRoll: 0, at: Date.now() }; }
@@ -476,6 +512,15 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
       note = rd.kind === 'quiet' ? 'Close the app and open it again. If it stays like this, motion access may be off for this site.'
         : 'Settings > How the phone sits: ' + L.MOUNTS[S.mount].label.toLowerCase() + '.';
       noteOn = true;
+    } else if (needsCar(S) && !held) {
+      var c0 = L.correct(S.cal, rd.raw.pitch, rd.raw.roll);
+      for (var z = 0; z < 4; z++) setTile(z, '--', '', 'none');
+      $('pNum').innerHTML = fmt1(c0.pitch); $('rNum').innerHTML = fmt1(c0.roll);
+      $('pWords').textContent = L.pitchWords(c0.pitch); $('rWords').textContent = L.rollWords(c0.roll);
+      $('verdict').className = 'verdict';
+      $('verdict').textContent = 'Add this car\u2019s wheelbase and track to get the lift at each wheel';
+      setState(rd.kind === 'settling' ? 'hollow' : 'solid', (rd.kind === 'settling' ? 'SETTLING' : 'LIVE') + ' · phone · ' + (calOk ? 'camp level' : 'not calibrated'));
+      note = 'Settings > Car.'; noteOn = true;
     } else {
       var P = plan(rd.raw);
       var settling = rd.kind === 'settling';
@@ -515,7 +560,7 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     $('note').textContent = note;
     $('note').classList.toggle('hide', !noteOn);
     $('ref').textContent = (R.profiles.length > 1 ? S.name + ' · ' : '') + (S.cal.valid ? 'Level = camp level · set ' + dayName(S.cal.at) : 'Level = the phone’s own flat') +
-      ' · track ' + (S.trackMeasured ? 'measured' : 'NOT MEASURED (factory)');
+      (needsCar(S) ? ' · car figures not set' : ' · track ' + (S.trackMeasured ? 'measured' : 'from the spec sheet'));
 
     var canHold = !held && rd.kind === 'live';
     $('holdBtn').textContent = held ? 'Back to live' : 'Hold these numbers';
@@ -571,7 +616,7 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     });
     seg('tolSeg', [[0.2, '0.2°'], [0.3, '0.3°'], [0.5, '0.5°']], S.tol, function (v) { S.tol = v; });
     seg('kindSeg', [['none', 'mm only'], ['steps', 'Steps'], ['board', 'Boards'], ['ramp', 'Ramp']], S.lev.kind, function (v) { S.lev.kind = v; });
-    seg('trackSeg', [[false, 'Factory'], [true, 'Measured']], S.trackMeasured, function (v) { S.trackMeasured = v; });
+    seg('trackSeg', [[false, 'Spec sheet'], [true, 'Measured']], S.trackMeasured, function (v) { S.trackMeasured = v; });
     var labels = KIND_LABELS[S.lev.kind] || KIND_LABELS.none;
     $('hField').classList.toggle('hide', S.lev.kind === 'none');
     for (var i = 0; i < 3; i++) {
@@ -581,7 +626,7 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     }
     $('hLabel').textContent = S.lev.kind === 'steps' ? 'Step heights, from the ground (mm)' : 'Lift (mm)';
     $('levName').value = S.lev.name;
-    $('wb').value = S.wheelbase; $('tf').value = S.trackF; $('tr').value = S.trackR;
+    $('wb').value = S.wheelbase || ''; $('tf').value = S.trackF || ''; $('tr').value = S.trackR || '';
     $('calWords').textContent = S.cal.valid
       ? 'Set ' + dayName(S.cal.at) + ' at ' + hhmm(S.cal.at) + ' (offset pitch ' + S.cal.offPitch.toFixed(2) + '°, roll ' + S.cal.offRoll.toFixed(2) + '°). Set it again if the phone mount moves.'
       : 'Not set. Until it is, "level" means the phone’s own flat, which can be out by a degree or more. Park on ground you have checked with a spirit level and capture it once.';
@@ -591,9 +636,9 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
   function num(id, lo, hi, dflt) { var v = parseInt($(id).value, 10); return v >= lo && v <= hi ? v : dflt; }
   ['h0', 'h1', 'h2'].forEach(function (id, i) { $(id).onchange = function () { S.lev.h[i] = num(id, 0, 500, 0); save(); fillSettings(); }; });
   $('levName').onchange = function () { S.lev.name = $('levName').value.trim().slice(0, 24); save(); };
-  $('wb').onchange = function () { S.wheelbase = num('wb', 1000, 5000, 2675); save(); fillSettings(); };
-  $('tf').onchange = function () { S.trackF = num('tf', 800, 3000, 1505); save(); fillSettings(); };
-  $('tr').onchange = function () { S.trackR = num('tr', 800, 3000, 1510); save(); fillSettings(); };
+  $('wb').onchange = function () { S.wheelbase = num('wb', 1000, 5000, S.wheelbase); save(); fillSettings(); };
+  $('tf').onchange = function () { S.trackF = num('tf', 800, 3000, S.trackF); save(); fillSettings(); };
+  $('tr').onchange = function () { S.trackR = num('tr', 800, 3000, S.trackR); save(); fillSettings(); };
   $('profAdd').onclick = function () {
     var n = (prompt('Name for the new profile (e.g. Trailer, Forester):', '') || '').trim().slice(0, 20);
     if (!n) return;
@@ -602,11 +647,12 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     p.id = newId();
     R.profiles.push(p);
     useProfile(p.id); save(); fillSettings();
+    if (needsCar(S)) openCar(true);
   };
   $('profRen').onclick = function () {
     var n = (prompt('Rename "' + S.name + '" to:', S.name) || '').trim().slice(0, 20);
     if (!n) return;
-    S.name = n; save(); fillSettings(); render();
+    S.name = n; save(); fillSettings(); if (started) render();
   };
   $('profDel').onclick = function () {
     if (R.profiles.length < 2) return;
@@ -616,6 +662,105 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     samples = []; ema = null; held = null;
     save(); refreshAll();
   };
+  /* ---- share settings between phones: a code, no server ----
+     CAMPLEVEL1: + base64 of JSON {v:1, profiles:[{name, mount, tol, wheelbase, trackF, trackR, trackMeasured, lev}]}.
+     Camp levels never travel. Bringing in: a profile with the same name gets the levellers, car figures and
+     tolerance and keeps this phone's own position and camp level; a new name is added with no camp level. */
+  var CODE_PREFIX = 'CAMPLEVEL1:';
+  var SHARE_KEYS = ['mount', 'tol', 'wheelbase', 'trackF', 'trackR', 'trackMeasured', 'lev'];
+  function shareMsg(t, bad) { var el = $('shareMsg'); el.textContent = t; el.className = 'storeline' + (bad ? ' bad' : ''); }
+  function makeCode() {
+    var out = { v: 1, profiles: R.profiles.map(function (p) {
+      var o = { name: p.name }; SHARE_KEYS.forEach(function (k) { o[k] = clone(p[k]); }); return o;
+    }) };
+    return CODE_PREFIX + btoa(unescape(encodeURIComponent(JSON.stringify(out))));
+  }
+  function readCode(txt) {
+    var t = (txt || '').replace(/\s+/g, '');
+    var i = t.indexOf(CODE_PREFIX);
+    if (i < 0) return null;
+    try {
+      var d = JSON.parse(decodeURIComponent(escape(atob(t.slice(i + CODE_PREFIX.length)))));
+      if (!d || d.v !== 1 || !Array.isArray(d.profiles) || !d.profiles.length || d.profiles.length > 20) return null;
+      return d.profiles.filter(function (p) { return p && typeof p.name === 'string' && p.name.trim(); });
+    } catch (e) { return null; }
+  }
+  $('shareBtn').onclick = function () {
+    var code = makeCode();
+    if (navigator.share) {
+      navigator.share({ title: 'Level settings', text: code }).then(function () { shareMsg('Sent. On the other phone: Settings > Paste, then Bring in.'); })
+        .catch(function () { /* cancelled */ });
+    } else copyCode(code);
+  };
+  function copyCode(code) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(code).then(function () { shareMsg('Copied. Paste it into a message to the other phone.'); },
+        function () { $('pasteBox').value = code; shareMsg('Could not copy: the code is in the box, select it and copy.', true); });
+    } else { $('pasteBox').value = code; shareMsg('The code is in the box: select it and copy.', true); }
+  }
+  $('copyBtn').onclick = function () { copyCode(makeCode()); };
+  $('pasteBtn').onclick = function () {
+    if (!navigator.clipboard || !navigator.clipboard.readText) { shareMsg('Tap in the box and paste.', true); return; }
+    navigator.clipboard.readText().then(function (t) { $('pasteBox').value = t; shareMsg(readCode(t) ? 'Code found. Tap Bring in.' : 'That is not a Level settings code.', !readCode(t)); },
+      function () { shareMsg('Tap in the box and paste.', true); });
+  };
+  $('importBtn').onclick = function () {
+    var inc = readCode($('pasteBox').value);
+    if (!inc) { shareMsg('That is not a Level settings code. Copy the whole thing, starting CAMPLEVEL1:', true); return; }
+    var plan = inc.map(function (p) {
+      var name = p.name.trim().slice(0, 20);
+      var have = R.profiles.filter(function (q) { return q.name.toLowerCase() === name.toLowerCase(); })[0];
+      return { p: p, name: name, have: have };
+    });
+    var words = plan.map(function (x) { return x.name + (x.have ? ' (update levellers and car)' : ' (new)'); }).join(', ');
+    if (!confirm('Bring in ' + plan.length + ' profile' + (plan.length === 1 ? '' : 's') + ': ' + words +
+      '. Camp levels and phone positions already on this phone stay as they are.')) return;
+    /* A fresh phone has one empty placeholder ("My car", no figures, no camp level): the imported cars replace it. */
+    var blank = function (q) { return needsCar(q) && !q.cal.valid && q.name === 'My car'; };
+    var firstNew = null;
+    plan.forEach(function (x) {
+      var f = fixProfile(Object.assign({}, x.p, { name: x.name }));
+      if (x.have) { ['tol', 'wheelbase', 'trackF', 'trackR', 'trackMeasured', 'lev'].forEach(function (k) { x.have[k] = f[k]; }); }
+      else { f.id = newId(); f.cal = clone(DEF.cal); R.profiles.push(f); if (!firstNew) firstNew = f.id; }
+    });
+    var kept = R.profiles.filter(function (q) { return !blank(q); });
+    if (kept.length) R.profiles = kept;
+    if (!R.profiles.some(function (q) { return q.id === R.active; }) || (needsCar(active()) && firstNew)) R.active = firstNew || R.profiles[0].id;
+    S = active(); samples = []; ema = null; held = null;
+    save(); $('pasteBox').value = ''; refreshAll();
+    shareMsg('Brought in. Set camp level on this phone for each profile you use.');
+  };
+
+  function needsCar(p) { return !(p.wheelbase >= 1000 && p.trackF >= 800); }
+  var carMount = null;
+  function openCar(canCancel) {
+    $('cName').value = S.name === 'My car' ? '' : S.name;
+    $('cWb').value = S.wheelbase || ''; $('cTf').value = S.trackF || ''; $('cTr').value = S.trackR && S.trackR !== S.trackF ? S.trackR : '';
+    carMount = S.mount; carMountSeg();
+    $('carMsg').textContent = '';
+    $('carCancel').classList.toggle('hide', !canCancel);
+    $('carSheet').classList.add('open');
+  }
+  function carMountSeg() {
+    var el = $('cMountSeg'); el.innerHTML = '';
+    Object.keys(L.MOUNTS).forEach(function (k) {
+      var b = document.createElement('button'); b.textContent = L.MOUNTS[k].label; if (k === carMount) b.className = 'on';
+      b.onclick = function () { carMount = k; carMountSeg(); }; el.appendChild(b);
+    });
+  }
+  $('carCancel').onclick = function () { $('carSheet').classList.remove('open'); };
+  $('carSave').onclick = function () {
+    var wb = parseInt($('cWb').value, 10), tf = parseInt($('cTf').value, 10), tr = parseInt($('cTr').value, 10);
+    if (!(wb >= 1000 && wb <= 5000)) { $('carMsg').className = 'storeline bad'; $('carMsg').textContent = 'Wheelbase should be between 1000 and 5000 mm (most cars and utes are 2400 to 3300).'; return; }
+    if (!(tf >= 800 && tf <= 3000)) { $('carMsg').className = 'storeline bad'; $('carMsg').textContent = 'Front track should be between 800 and 3000 mm (most are 1400 to 1700).'; return; }
+    if (!(tr >= 800 && tr <= 3000)) tr = tf;
+    var n = $('cName').value.trim().slice(0, 20);
+    if (n) S.name = n;
+    if (carMount !== S.mount) { S.mount = carMount; S.cal = clone(DEF.cal); samples = []; ema = null; held = null; }
+    S.wheelbase = wb; S.trackF = tf; S.trackR = tr;
+    save(); $('carSheet').classList.remove('open'); refreshAll();
+  };
+
   $('setBtn').onclick = function () { fillSettings(); $('setSheet').classList.add('open'); };
   $('setDone').onclick = function () { $('setSheet').classList.remove('open'); render(); };
   $('calReset').onclick = function () {
@@ -671,9 +816,10 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
   }
   $('nightBtn').onclick = function () { R.night = !R.night; save(); applyNight(); };
 
-  function refreshAll() { applyNight(); fillSettings(); if (started) render(); }
+  function refreshAll() { applyNight(); fillSettings(); if (started) render(); if (needsCar(S) && !sim && !$('carSheet').classList.contains('open')) openCar(R.profiles.length > 1); }
   applyNight();
   fillSettings();
+  if (needsCar(S) && !sim) openCar(false);
   if (sim && /[?&]go/.test(location.search)) begin();
 
   if ('serviceWorker' in navigator && window.isSecureContext && !sim) {
