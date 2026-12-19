@@ -1,6 +1,6 @@
 /* Offline copy of the phone level page, so it opens at camp with no signal.
    Bump VERSION whenever any file here changes, or phones keep the old copy. */
-var VERSION = 'level-20261219-8';
+var VERSION = 'level-20261219-9';
 var FILES = ['./', 'index.html', 'level-core.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png',
   'fonts/doto-900-round-latin.woff2', 'fonts/space-grotesk-400-700-latin.woff2'];
 self.addEventListener('install', function (e) {

@@ -101,6 +101,7 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
 .plist button{display:flex;justify-content:space-between;align-items:center}
 .storeline{font-size:13.5px;line-height:1.4;color:var(--muted);margin-top:8px}
 .storeline.bad{color:var(--warn)}
+.srclink{display:block;color:var(--text);margin-top:6px;text-decoration:underline;text-underline-offset:2px}
 .capture{font:900 56px/1 'Doto',monospace;text-align:center;margin:18px 0 8px}
 </style>
 </head>
@@ -681,11 +682,17 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
   /* Leveller presets (research 19 Dec 2026). Heights are the makers' or retailers' figures, not measured lift. */
   var LEV_PRESETS = {
     tred_ramp: { label: 'TRED GT Levelling Ramp', name: 'TRED GT ramp', kind: 'ramp', h: [110, 0, 0],
-      note: 'TRED: "up to 110 mm of levelling lift", depending on tyre size. A continuous ramp: drive up until level.' },
+      note: 'TRED: "up to 110 mm of levelling lift", depending on tyre size. A continuous ramp: drive up until level.',
+      links: [['TRED Levelling Pack (Rhino-Rack)', 'https://www.rhinorack.com/en-au/products/brands/tred/tred/tred-levelling-pack_tgtlvlpk'],
+        ['TRED GT Levelling Pack brochure', 'https://cdn.asp.events/CLIENT_Exhibiti_030C4FB2_97AC_2262_74166DECA5FD4BAB/sites/4x4Brisbane2022/media/libraries/brochures/16946-TRED_GTLevellerA4-Feb-2023.pdf']] },
     tred_compact: { label: 'TRED GT Compact boards', name: 'TRED GT Compact', kind: 'board', h: [62, 84, 0],
-      note: 'Retailer figures: 62 mm one board, 84 mm a nested pair. Overall heights, so the real lift is a little less.' },
+      note: 'Retailer figures: 62 mm one board, 84 mm a nested pair. Overall heights, so the real lift is a little less.',
+      links: [['TRED GT Compact (BCF)', 'https://www.bcf.com.au/p/tred-compact-gt-recovery-board/658116.html'],
+        ['TRED GT Compact (Tigerexped, heights)', 'https://www.tigerexped.de/tred-gt-compact-recovery-boards']] },
     maxtrax: { label: 'MAXTRAX MKII', name: 'MAXTRAX MKII', kind: 'board', h: [70, 84, 0],
-      note: 'MAXTRAX: 70 mm high. About 84 mm for two stacked (a retailer figure, not checked). MAXTRAX say they are not meant to be used as a ramp.' },
+      note: 'MAXTRAX: 70 mm high. About 84 mm for two stacked (a retailer figure, not checked). MAXTRAX say they are not meant to be used as a ramp.',
+      links: [['MAXTRAX FAQ (size, not a ramp)', 'https://maxtrax.com.au/pages/faqs'],
+        ['MAXTRAX MKII (Cali Raised, stacked height)', 'https://caliraisedoffroad.com/products/maxtrax-mkii-recovery-tracks']] },
     custom: { label: 'Something else (enter it below)' }
   };
   var KIND_LABELS = {
@@ -713,7 +720,13 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
       else if (k === 'custom') S.lev.preset = 'custom';
       else { var q = LEV_PRESETS[k]; S.lev = { name: q.name, kind: q.kind, h: q.h.slice(), preset: k }; }
     });
-    $('presetNote').textContent = LEV_PRESETS[pk] && LEV_PRESETS[pk].note ? LEV_PRESETS[pk].note : '';
+    var pn = $('presetNote'); pn.textContent = LEV_PRESETS[pk] && LEV_PRESETS[pk].note ? LEV_PRESETS[pk].note : '';
+    ((LEV_PRESETS[pk] && LEV_PRESETS[pk].links) || []).forEach(function (l) {
+      var a = document.createElement('a');
+      a.href = l[1]; a.target = '_blank'; a.rel = 'noopener'; a.textContent = l[0];
+      a.className = 'srclink';
+      pn.appendChild(a);
+    });
     seg('kindSeg', [['none', 'mm only'], ['steps', 'Steps'], ['board', 'Boards'], ['ramp', 'Ramp']], S.lev.kind, function (v) { S.lev.kind = v; S.lev.preset = 'custom'; });
     seg('trackSeg', [[false, 'Spec sheet'], [true, 'Measured']], S.trackMeasured, function (v) { S.trackMeasured = v; });
     var labels = KIND_LABELS[S.lev.kind] || KIND_LABELS.none;
