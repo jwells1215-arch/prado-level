@@ -206,7 +206,7 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
 
   <div class="card">
     <div class="cap">Levellers</div>
-    <p class="small" style="margin-top:6px">Tick everything you carry. The plan picks the best one for each wheel and never uses more than you have.</p>
+    <p class="small" style="margin-top:6px">Tick everything you carry and pick your main one. The plan uses the main one first, and an extra only for a wheel the main one can’t do (too high, or none left). It never uses more than you have.</p>
     <div id="levPresets"></div>
     <div id="levCustom"></div>
     <button class="btn" id="levAdd" style="margin-top:12px">Add your own leveller</button>
@@ -303,7 +303,8 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
   };
   var LEV_KINDS = { board: 1, ramp: 1, steps: 1 };
   function clampInt(v, lo, hi, d) { v = Math.round(+v); return v >= lo && v <= hi ? v : d; }
-  /* One carried leveller: {id, preset ('custom' or a LEV_PRESETS key), name, kind, h[3], len, qty}. */
+  /* One carried leveller: {id, preset ('custom' or a LEV_PRESETS key), name, kind, h[3], len, qty, main}.
+     main: used first; the others are extras, used only where the main one can't do the wheel. At most one. */
   function fixLev(x) {
     x = x || {};
     var q = LEV_PRESETS[x.preset];
@@ -312,7 +313,7 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     return { id: x.id || 'l' + Math.random().toString(36).slice(2, 8), preset: q ? x.preset : 'custom',
       name: String(x.name || (q ? q.name : 'Leveller')).slice(0, 16), kind: kind,
       h: [0, 1, 2].map(function (i) { return clampInt(h[i] || 0, 0, 500, 0); }),
-      len: clampInt(x.len || 0, 0, 3000, 0), qty: clampInt(x.qty || (q ? q.qty : 1), 1, 8, 1) };
+      len: clampInt(x.len || 0, 0, 3000, 0), qty: clampInt(x.qty || (q ? q.qty : 1), 1, 8, 1), main: !!x.main };
   }
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
   function newId() { return 'p' + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36); }
@@ -746,7 +747,26 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     ramp: [['h0', 'Max lift (mm)'], ['len', 'Length, bottom to top (mm)'], ['qty', 'How many']],
     steps: [['h0', 'Step 1 height (mm)'], ['h1', 'Step 2 height (mm)'], ['h2', 'Step 3 height (mm)'], ['len', 'Length (mm)'], ['qty', 'How many']]
   };
+  function addLev(lv) {
+    if (!S.levs.some(function (x) { return x.main; })) lv.main = true;   /* the first one ticked is the main one */
+    S.levs.push(lv);
+  }
+  function levRole(lv, box) {
+    if (S.levs.length < 2) return;
+    var sg = document.createElement('div'); sg.className = 'seg'; sg.style.marginTop = '8px';
+    [[true, 'Main · use first'], [false, 'Extra']].forEach(function (it) {
+      var b = document.createElement('button'); b.textContent = it[1];
+      if (!!lv.main === it[0]) b.className = 'on';
+      b.onclick = function () {
+        if (it[0]) S.levs.forEach(function (x) { x.main = x === lv; }); else lv.main = false;
+        save(); fillSettings();
+      };
+      sg.appendChild(b);
+    });
+    box.appendChild(sg);
+  }
   function levFields(lv, box) {
+    levRole(lv, box);
     var g = document.createElement('div'); g.className = 'levgrid';
     LEV_FIELDS[lv.kind].forEach(function (f) {
       var d = document.createElement('div'), sm = document.createElement('small'), inp = document.createElement('input');
@@ -775,7 +795,7 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
       hd.lastChild.textContent = q.label;
       hd.onclick = function () {
         if (lv) S.levs = S.levs.filter(function (x) { return x !== lv; });
-        else S.levs.push(fixLev({ preset: k }));
+        else addLev(fixLev({ preset: k }));
         save(); fillSettings();
       };
       box.appendChild(hd);
@@ -813,7 +833,7 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     });
     $('levAdd').disabled = S.levs.length >= 12;
   }
-  $('levAdd').onclick = function () { S.levs.push(fixLev({ preset: 'custom', name: 'My leveller', kind: 'board', qty: 2 })); save(); fillSettings(); };
+  $('levAdd').onclick = function () { addLev(fixLev({ preset: 'custom', name: 'My leveller', kind: 'board', qty: 2 })); save(); fillSettings(); };
   function num(id, lo, hi, dflt) { var v = parseInt($(id).value, 10); return v >= lo && v <= hi ? v : dflt; }
   $('wb').onchange = function () { S.wheelbase = num('wb', 1000, 5000, S.wheelbase); save(); fillSettings(); };
   $('tf').onchange = function () { S.trackF = num('tf', 800, 3000, S.trackF); save(); fillSettings(); };

@@ -161,9 +161,10 @@
   }
 
   /* Several levellers carried at once (phone only, 19 Dec 2026). levs: [{name, kind 'board'|'ramp'|'steps',
-     h:[one, pair or step 2, step 3], len (ramp length in mm, 0 = not measured), qty}]. Picks one option per
-     wheel that needs lift, never using more pieces than carried: most wheels covered first, then the snuggest
-     fit (least spare height), then the fewest pieces. Returns one {code, text} per wheel. */
+     h:[one, pair or step 2, step 3], len (ramp length in mm, 0 = not measured), qty, main (true = use this
+     first)}]. Picks one option per wheel that needs lift, never using more pieces than carried: most wheels
+     covered first, then the fewest pieces of the extras (when one is set as main), then the snuggest fit (least
+     spare height), then the fewest pieces. Returns one {code, text, item, extra} per wheel. */
   function stepsText(h0, lift) {
     var halves = Math.round(2 * lift / h0);
     if (halves < 1) return 'under half a step';
@@ -200,11 +201,19 @@
     if (!carried.length) { need.forEach(function (i) { out[i] = { code: 'mm', text: 'raise ' + lift[i] + ' mm' }; }); return out; }
     var opts = levOptions(levs);
     if (!opts.length) { need.forEach(function (i) { out[i] = { code: 'mm', text: 'raise ' + lift[i] + ' mm · lift not set' }; }); return out; }
+    var hasMain = levs.some(function (lv) { return lv && lv.main; });
     var best = null, pick = [], used = {};
-    (function walk(k, covered, spare, pieces) {
+    function better(a, b) {
+      if (a.covered !== b.covered) return a.covered > b.covered;
+      if (a.extras !== b.extras) return a.extras < b.extras;
+      if (a.extraMm !== b.extraMm) return a.extraMm < b.extraMm;   /* extras on the smaller lifts, the main one on the big ones */
+      if (a.spare !== b.spare) return a.spare < b.spare;
+      return a.pieces < b.pieces;
+    }
+    (function walk(k, covered, spare, pieces, extras, extraMm) {
       if (k === need.length) {
-        if (!best || covered > best.covered || (covered === best.covered && (spare < best.spare || (spare === best.spare && pieces < best.pieces))))
-          best = { covered: covered, spare: spare, pieces: pieces, pick: pick.slice() };
+        var cand = { covered: covered, spare: spare, pieces: pieces, extras: extras, extraMm: extraMm, pick: pick.slice() };
+        if (!best || better(cand, best)) best = cand;
         return;
       }
       var mm = lift[need[k]];
@@ -212,15 +221,16 @@
         var lv = levs[o.item];
         if (o.max + 2 < mm || (used[o.item] || 0) + o.uses > (lv.qty || 1)) return;
         used[o.item] = (used[o.item] || 0) + o.uses; pick.push(o);
-        walk(k + 1, covered + 1, spare + Math.max(0, o.max - mm), pieces + o.uses);
+        var isExtra = hasMain && !lv.main;
+        walk(k + 1, covered + 1, spare + Math.max(0, o.max - mm), pieces + o.uses, extras + (isExtra ? o.uses : 0), extraMm + (isExtra ? mm : 0));
         pick.pop(); used[o.item] -= o.uses;
       });
-      pick.push(null); walk(k + 1, covered, spare, pieces); pick.pop();
-    })(0, 0, 0, 0);
+      pick.push(null); walk(k + 1, covered, spare, pieces, extras, extraMm); pick.pop();
+    })(0, 0, 0, 0, 0, 0);
     var top = Math.max.apply(null, opts.map(function (o) { return o.max; }));
     need.forEach(function (i, k) {
       var o = best.pick[k];
-      if (o) out[i] = { code: 'lev', text: o.text(lift[i]), item: o.item };
+      if (o) out[i] = { code: 'lev', text: o.text(lift[i]), item: o.item, extra: hasMain && !levs[o.item].main };
       else if (lift[i] > top + 2) out[i] = { code: 'toomuch', text: 'more than you carry (' + top + ')' };
       else out[i] = { code: 'short', text: 'none left for this wheel' };
     });
