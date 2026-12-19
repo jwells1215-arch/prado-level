@@ -186,7 +186,10 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
 
   <div class="card">
     <div class="field"><label>How the phone sits in the car</label><div class="seg col" id="mountSeg"></div></div>
-    <p>Changing this clears the camp level, because it was taken with the phone the other way.</p>
+    <div class="field" id="edgeField"><label>Which part of the phone points most to the front of the car</label><div class="seg" id="edgeSeg"></div></div>
+    <p>Changing how the phone sits clears the camp level, because it was taken with the phone the other way.
+      Any angle: put the phone in its spot (a mount, a pocket, the door bin), pick the edge facing the front, then
+      set camp level. Keep it in the same spot after that.</p>
   </div>
 
   <div class="card">
@@ -239,6 +242,7 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     <p style="margin-top:10px">Track is wheel centre to wheel centre across one axle. Wider wheels or spacers change it:
       measuring tyre centre to tyre centre is better. Close enough still works, the lift is just a little out.</p>
     <div class="field"><label>How the phone sits in the car</label><div class="seg col" id="cMountSeg"></div></div>
+    <div class="field hide" id="cEdgeField"><label>Which part of the phone points most to the front of the car</label><div class="seg" id="cEdgeSeg"></div></div>
     <div class="storeline" id="carMsg"></div>
   </div>
   <button class="btn primary" id="carSave">Save</button>
@@ -269,7 +273,7 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
      storage: a camp level set in one does not show in the other. */
   var KEY = 'pradoLevel.v2', KEY_V1 = 'pradoLevel.v1';
   var DEF = {
-    mount: 'flat_top_front', tol: 0.3,
+    mount: 'flat_top_front', frontEdge: 'top', tol: 0.3,
     wheelbase: 0, trackF: 0, trackR: 0, trackMeasured: false,   /* 0 = not set: the setup sheet asks */
     lev: { name: '', kind: 'none', h: [0, 0, 0] },
     cal: { valid: false, offPitch: 0, offRoll: 0, at: 0 }
@@ -283,6 +287,7 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     var out = clone(DEF);
     for (var k in p) if (k in out) out[k] = p[k];
     if (!L.MOUNTS[out.mount]) out.mount = DEF.mount;
+    if (!L.FRONT_EDGES[out.frontEdge]) out.frontEdge = 'top';
     out.id = p.id || newId();
     out.name = (p.name || 'My car').slice(0, 20);
     return out;
@@ -377,29 +382,65 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
   var samples = [], lastEvent = 0, lastMove = 0, ema = null, badMount = false, started = false;
   var held = null, sim = null;
 
+  /* Which way round this phone reports gravity: +1 when accelerationIncludingGravity points up at rest, -1 when
+     down. Found by comparing it with the orientation angles (same meaning on every phone), and kept on the phone.
+     The fixed mounts do not need it (they take the sign from the up axis); "any angle" does. */
+  var accSign = (function () { try { var v = parseInt(localStorage.getItem('pradoLevel.sign'), 10); return v === 1 || v === -1 ? v : 0; } catch (e) { return 0; } })();
+  var oriUp = null, lastAcc = null;
+  function onOrientation(e) {
+    if (e.beta === null || e.gamma === null) return;
+    oriUp = L.upFromOrientation(e.beta, e.gamma);
+    if (lastAcc) {
+      var d = L.dot(L.unit(lastAcc), oriUp);
+      if (Math.abs(d) > 0.8) {
+        var sg = d < 0 ? -1 : 1;
+        if (sg !== accSign) { accSign = sg; try { localStorage.setItem('pradoLevel.sign', String(sg)); } catch (x) { /* ignore */ } }
+      }
+    }
+  }
+  var needCal = false;
   function onSample(t, acc, rot) {
-    lastEvent = t;
-    var b = L.toBody(acc, S.mount);
-    if (!b) { badMount = true; return; }
-    badMount = false;
+    lastEvent = t; lastAcc = acc;
     var g = Math.sqrt(acc[0] * acc[0] + acc[1] * acc[1] + acc[2] * acc[2]) / 9.80665;
-    var a = L.angles(b);
     var rate = rot ? Math.sqrt(rot[0] * rot[0] + rot[1] * rot[1] + rot[2] * rot[2]) : 0;
     if (rate > MOVE_DPS || Math.abs(g - 1) > MOVE_G) lastMove = t;
+    var b, v = null;
+    if (L.MOUNTS[S.mount].any) {
+      if (!accSign) { needCal = false; badMount = false; samples.push({ t: t, v: null }); trim(t); return; }
+      v = L.unit([acc[0] * accSign, acc[1] * accSign, acc[2] * accSign]);
+      if (!S.cal.valid || !S.cal.up) { needCal = true; badMount = false; samples.push({ t: t, v: v }); trim(t); return; }
+      needCal = false;
+      b = L.bodyAny(v, S.cal.up, S.frontEdge);
+    } else {
+      needCal = false;
+      b = L.toBody(acc, S.mount);
+    }
+    if (!b) { badMount = true; samples.push({ t: t, v: v }); trim(t); return; }
+    badMount = false;
+    var a = L.angles(b);
     ema = ema ? { pitch: ema.pitch + 0.08 * (a.pitch - ema.pitch), roll: ema.roll + 0.08 * (a.roll - ema.roll) } : a;
-    samples.push({ t: t, p: a.pitch, r: a.roll });
-    while (samples.length && samples[0].t < t - 4000) samples.shift();
+    samples.push({ t: t, p: a.pitch, r: a.roll, v: v });
+    trim(t);
+  }
+  function trim(t) { while (samples.length && samples[0].t < t - 4000) samples.shift(); }
+  /* Average up vector over the last span ms (any angle capture). */
+  function upAvg(now, span) {
+    var x = 0, y = 0, z = 0, n = 0;
+    for (var i = samples.length - 1; i >= 0 && samples[i].t >= now - span; i--) { var v = samples[i].v; if (!v) continue; x += v[0]; y += v[1]; z += v[2]; n++; }
+    return n >= 10 ? L.unit([x, y, z]) : null;
   }
 
   function settledAvg(now, span) {
     var n = 0, p = 0, r = 0;
-    for (var i = samples.length - 1; i >= 0 && samples[i].t >= now - span; i--) { p += samples[i].p; r += samples[i].r; n++; }
+    for (var i = samples.length - 1; i >= 0 && samples[i].t >= now - span; i--) { if (samples[i].p === undefined) continue; p += samples[i].p; r += samples[i].r; n++; }
     return n >= 10 ? { pitch: p / n, roll: r / n, n: n } : null;
   }
 
   /* What the screen shows now: {kind: 'live'|'settling'|'quiet'|'badmount', raw:{pitch,roll}} */
   function reading(now) {
     if (!lastEvent || now - lastEvent > QUIET_MS) return { kind: 'quiet' };
+    if (L.MOUNTS[S.mount].any && !accSign) return { kind: 'nosign' };
+    if (needCal) return { kind: 'needcal' };
     if (badMount) return { kind: 'badmount' };
     var settled = now - lastMove >= SETTLE_MS;
     if (settled) { var a = settledAvg(now, AVG_MS); if (a) return { kind: 'live', raw: a }; }
@@ -422,6 +463,7 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     if (sim && /[?&]profiles/.test(location.search)) { R.profiles.push(fixProfile({ name: 'Trailer' })); R.profiles.push(fixProfile({ name: 'Forester', wheelbase: 2525 })); }
   })();
   function simTick() {
+    if (L.MOUNTS[S.mount].any) return;
     var t = performance.now(), D = Math.PI / 180;
     var p = sim.p * D, r = sim.r * D;
     var body = [-Math.sin(p), -Math.cos(p) * Math.sin(r), Math.cos(p) * Math.cos(r)];
@@ -443,6 +485,7 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
       setInterval(simTick, 50);
     } else {
       window.addEventListener('devicemotion', onMotion);
+      window.addEventListener('deviceorientation', onOrientation);
     }
     wake();
     render();
@@ -455,7 +498,9 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     if (!DM) return fail('This browser has no motion sensors.');
     if (!window.isSecureContext) return fail('The page has to be opened over https for the phone to share its motion sensors.');
     if (typeof DM.requestPermission === 'function') {
-      DM.requestPermission().then(function (st) {
+      var DO = window.DeviceOrientationEvent;
+      Promise.all([DM.requestPermission(), DO && typeof DO.requestPermission === 'function' ? DO.requestPermission().catch(function () { return 'denied'; }) : Promise.resolve('granted')]).then(function (sts) {
+        var st = sts[0];
         if (st === 'granted') begin();
         else fail('Motion access was refused. Close the app, open it again and tap Allow. If it never asks: Settings > Apps > Safari > Advanced > Website Data, remove this site, then try again.');
       }).catch(function () { fail('The phone did not ask for motion access. Try again from the Start button.'); });
@@ -502,14 +547,26 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     $('readCard').classList.toggle('muted', rd.kind === 'settling');
     $('planCard').classList.toggle('muted', rd.kind === 'settling');
 
-    if (rd.kind === 'quiet' || rd.kind === 'badmount') {
+    if (rd.kind === 'needcal' || rd.kind === 'nosign') {
+      for (var q = 0; q < 4; q++) setTile(q, '--', '', 'none');
+      $('pNum').textContent = '--'; $('rNum').textContent = '--';
+      $('pWords').innerHTML = '&nbsp;'; $('rWords').innerHTML = '&nbsp;';
+      $('verdict').className = 'verdict';
+      $('verdict').textContent = rd.kind === 'needcal' ? 'Set camp level to finish setting up the phone\u2019s angle'
+        : 'Working out which way up the phone reports';
+      setState('hollow', rd.kind === 'needcal' ? 'SET UP · phone at any angle' : 'SET UP · move the phone a little');
+      note = rd.kind === 'needcal' ? 'Park where you call level, then Settings > Set camp level here. Any angle works once that is done.'
+        : 'Tilt the phone a little by hand for a second, then put it back in its spot. This happens once per phone.';
+      noteOn = true;
+    } else if (rd.kind === 'quiet' || rd.kind === 'badmount') {
       for (var i = 0; i < 4; i++) setTile(i, '--', '', 'none');
       $('pNum').textContent = '--'; $('rNum').textContent = '--';
       $('pWords').innerHTML = '&nbsp;'; $('rWords').innerHTML = '&nbsp;';
       $('verdict').className = 'verdict';
-      $('verdict').textContent = rd.kind === 'quiet' ? 'Phone sensors not reporting' : 'The phone is not sitting the way Settings says';
+      $('verdict').textContent = rd.kind === 'quiet' ? 'Phone sensors not reporting' : L.MOUNTS[S.mount].any ? 'The phone has moved' : 'The phone is not sitting the way Settings says';
       setState('warn', rd.kind === 'quiet' ? 'UNAVAILABLE · no motion readings' : 'UNAVAILABLE · check the mount setting');
       note = rd.kind === 'quiet' ? 'Close the app and open it again. If it stays like this, motion access may be off for this site.'
+        : L.MOUNTS[S.mount].any ? 'The phone has moved in its spot since camp level was set. Put it back the way it was, or set camp level again.'
         : 'Settings > How the phone sits: ' + L.MOUNTS[S.mount].label.toLowerCase() + '.';
       noteOn = true;
     } else if (needsCar(S) && !held) {
@@ -614,6 +671,8 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     seg('mountSeg', Object.keys(L.MOUNTS).map(function (k) { return [k, L.MOUNTS[k].label]; }), S.mount, function (k) {
       if (k !== S.mount) { S.mount = k; S.cal = { valid: false, offPitch: 0, offRoll: 0, at: 0 }; samples = []; ema = null; held = null; }
     });
+    $('edgeField').classList.toggle('hide', !L.MOUNTS[S.mount].any);
+    seg('edgeSeg', Object.keys(L.FRONT_EDGES).map(function (k) { return [k, L.FRONT_EDGES[k].label]; }), S.frontEdge, function (k) { S.frontEdge = k; ema = null; samples = []; });
     seg('tolSeg', [[0.2, '0.2°'], [0.3, '0.3°'], [0.5, '0.5°']], S.tol, function (v) { S.tol = v; });
     seg('kindSeg', [['none', 'mm only'], ['steps', 'Steps'], ['board', 'Boards'], ['ramp', 'Ramp']], S.lev.kind, function (v) { S.lev.kind = v; });
     seg('trackSeg', [[false, 'Spec sheet'], [true, 'Measured']], S.trackMeasured, function (v) { S.trackMeasured = v; });
@@ -667,7 +726,7 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
      Camp levels never travel. Bringing in: a profile with the same name gets the levellers, car figures and
      tolerance and keeps this phone's own position and camp level; a new name is added with no camp level. */
   var CODE_PREFIX = 'CAMPLEVEL1:';
-  var SHARE_KEYS = ['mount', 'tol', 'wheelbase', 'trackF', 'trackR', 'trackMeasured', 'lev'];
+  var SHARE_KEYS = ['mount', 'frontEdge', 'tol', 'wheelbase', 'trackF', 'trackR', 'trackMeasured', 'lev'];
   function shareMsg(t, bad) { var el = $('shareMsg'); el.textContent = t; el.className = 'storeline' + (bad ? ' bad' : ''); }
   function makeCode() {
     var out = { v: 1, profiles: R.profiles.map(function (p) {
@@ -736,12 +795,19 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
   function openCar(canCancel) {
     $('cName').value = S.name === 'My car' ? '' : S.name;
     $('cWb').value = S.wheelbase || ''; $('cTf').value = S.trackF || ''; $('cTr').value = S.trackR && S.trackR !== S.trackF ? S.trackR : '';
-    carMount = S.mount; carMountSeg();
+    carMount = S.mount; carEdge = S.frontEdge; carMountSeg();
     $('carMsg').textContent = '';
     $('carCancel').classList.toggle('hide', !canCancel);
     $('carSheet').classList.add('open');
   }
+  var carEdge = 'top';
   function carMountSeg() {
+    $('cEdgeField').classList.toggle('hide', !L.MOUNTS[carMount].any);
+    var ee = $('cEdgeSeg'); ee.innerHTML = '';
+    Object.keys(L.FRONT_EDGES).forEach(function (k) {
+      var b = document.createElement('button'); b.textContent = L.FRONT_EDGES[k].label; if (k === carEdge) b.className = 'on';
+      b.onclick = function () { carEdge = k; carMountSeg(); }; ee.appendChild(b);
+    });
     var el = $('cMountSeg'); el.innerHTML = '';
     Object.keys(L.MOUNTS).forEach(function (k) {
       var b = document.createElement('button'); b.textContent = L.MOUNTS[k].label; if (k === carMount) b.className = 'on';
@@ -757,6 +823,7 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     var n = $('cName').value.trim().slice(0, 20);
     if (n) S.name = n;
     if (carMount !== S.mount) { S.mount = carMount; S.cal = clone(DEF.cal); samples = []; ema = null; held = null; }
+    S.frontEdge = carEdge;
     S.wheelbase = wb; S.trackF = tf; S.trackR = tr;
     save(); $('carSheet').classList.remove('open'); refreshAll();
   };
@@ -782,7 +849,8 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     clearInterval(capT);
     capT = setInterval(function () {
       var now = performance.now(), rd = reading(now);
-      if (rd.kind === 'quiet' || rd.kind === 'badmount') {
+      if (rd.kind === 'nosign') { $('calState').textContent = 'Tilt the phone a little by hand, then put it back'; $('calRing').className = 'ring warn'; return; }
+      if (rd.kind === 'quiet' || (rd.kind === 'badmount' && !L.MOUNTS[S.mount].any)) {
         $('calState').textContent = rd.kind === 'quiet' ? 'No motion readings' : 'Phone not sitting the way Settings says';
         $('calRing').className = 'ring warn'; return;
       }
@@ -794,6 +862,21 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
         return;
       }
       clearInterval(capT); capT = null;
+      if (L.MOUNTS[S.mount].any) {
+        var up = upAvg(now, 3000);
+        if (!up) { $('calState').textContent = 'Not enough readings. Try again.'; $('calGo').disabled = false; return; }
+        var e = L.FRONT_EDGES[S.frontEdge].v, k = L.dot(e, up);
+        if (1 - k * k < 0.25) {
+          $('calState').textContent = 'The ' + L.FRONT_EDGES[S.frontEdge].label.toLowerCase() + ' points nearly straight up or down, so it cannot show the front. Pick another edge in Settings. Not saved.';
+          $('calRing').className = 'ring warn'; $('calGo').disabled = false; return;
+        }
+        S.cal = { valid: true, offPitch: 0, offRoll: 0, up: up, at: Date.now() };
+        samples = []; ema = null; held = null; save();
+        $('calNum').textContent = 'SAVED'; $('calRing').className = 'ring';
+        $('calState').textContent = 'Camp level and phone angle saved';
+        setTimeout(function () { $('calSheet').classList.remove('open'); fillSettings(); render(); }, 1200);
+        return;
+      }
       var a = settledAvg(now, 3000);
       if (!a) { $('calState').textContent = 'Not enough readings. Try again.'; $('calGo').disabled = false; return; }
       if (Math.abs(a.pitch) > 5 || Math.abs(a.roll) > 5) {

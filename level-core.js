@@ -17,7 +17,16 @@
   var MOUNTS = {
     flat_top_front: { up: [0, 0, 1], fwd: [0, 1, 0], label: 'Lying flat, screen up, top of the phone to the front' },
     flat_top_rear: { up: [0, 0, 1], fwd: [0, -1, 0], label: 'Lying flat, screen up, top of the phone to the back' },
-    upright_facing_you: { up: [0, 1, 0], fwd: [0, 0, -1], label: 'Upright in a dash mount, screen facing you' }
+    upright_facing_you: { up: [0, 1, 0], fwd: [0, 0, -1], label: 'Upright in a dash mount, screen facing you' },
+    /* Any angle (19 Dec 2026): the phone's up is taken from the camp level capture, the front from the edge the
+       person says points to the front of the car. */
+    any: { any: true, label: 'Any angle (set up in its spot)' }
+  };
+  /* For "any angle": which part of the phone points most towards the front of the car. */
+  var FRONT_EDGES = {
+    top: { v: [0, 1, 0], label: 'Top edge' }, bottom: { v: [0, -1, 0], label: 'Bottom edge' },
+    left: { v: [-1, 0, 0], label: 'Left edge' }, right: { v: [1, 0, 0], label: 'Right edge' },
+    back: { v: [0, 0, -1], label: 'Back (camera side)' }, screen: { v: [0, 0, 1], label: 'Screen' }
   };
 
   function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
@@ -29,6 +38,7 @@
      is not the strongest, so the phone is not sitting the way the setting says) or is not about 1 g. */
   function toBody(a, mountKey) {
     var m = MOUNTS[mountKey] || MOUNTS.flat_top_front;
+    if (m.any) return null;
     var g = Math.sqrt(dot(a, a));
     if (!(g > 0)) return null;
     var u = dot(a, m.up);
@@ -38,6 +48,31 @@
     var ey = cross(m.up, m.fwd);
     return [dot(n, m.fwd), dot(n, ey), dot(n, m.up)];
   }
+
+  /* The earth's up in the phone's frame from DeviceOrientation beta and gamma (degrees). The W3C orientation
+     angles mean the same on every phone, unlike the sign of accelerationIncludingGravity, so this is used to tell
+     which way round the accelerometer reports. */
+  function upFromOrientation(beta, gamma) {
+    var b = beta * D2R, g = gamma * D2R;
+    return [-Math.cos(b) * Math.sin(g), Math.sin(b), Math.cos(b) * Math.cos(g)];
+  }
+
+  /* Any angle: n = the phone's reading as a unit vector pointing UP (the 1 g reaction), up = the same captured with
+     the car at camp level, edge = FRONT_EDGES key. Front = that edge laid flat (its part along up removed).
+     Returns the body-frame reading, or null when the edge points too nearly up or down to give a front, or the
+     reading is more than about 45 degrees from the captured up (the phone has moved in its spot). */
+  function bodyAny(n, up, edgeKey) {
+    var e = (FRONT_EDGES[edgeKey] || FRONT_EDGES.top).v;
+    var k = dot(e, up);
+    var f = [e[0] - k * up[0], e[1] - k * up[1], e[2] - k * up[2]];
+    var fl = Math.sqrt(dot(f, f));
+    if (fl < 0.5) return null;   /* that edge is within 30 degrees of straight up or down */
+    f = [f[0] / fl, f[1] / fl, f[2] / fl];
+    if (dot(n, up) < 0.7) return null;
+    var left = cross(up, f);
+    return [dot(n, f), dot(n, left), dot(n, up)];
+  }
+  function unit(a) { var l = Math.sqrt(dot(a, a)); return l > 0 ? [a[0] / l, a[1] / l, a[2] / l] : null; }
 
   /* Body-frame reading (it reads +1 g up at rest) to pitch and roll in degrees. */
   function angles(b) {
@@ -116,7 +151,8 @@
   function rollWords(r) { return Math.abs(r) < 0.05 ? 'level' : r > 0 ? 'left side down' : 'right side down'; }
 
   var api = {
-    FL: FL, FR: FR, RL: RL, RR: RR, MOUNTS: MOUNTS,
+    FL: FL, FR: FR, RL: RL, RR: RR, MOUNTS: MOUNTS, FRONT_EDGES: FRONT_EDGES,
+    upFromOrientation: upFromOrientation, bodyAny: bodyAny, unit: unit, dot: dot,
     toBody: toBody, angles: angles, correct: correct, turnaround: turnaround, round5: round5,
     lifts: lifts, maxLift: maxLift, advice: advice, pitchWords: pitchWords, rollWords: rollWords,
     WHEEL_NAMES: ['FRONT LEFT', 'FRONT RIGHT', 'REAR LEFT', 'REAR RIGHT']

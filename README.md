@@ -6,7 +6,8 @@ works offline once opened. Nothing leaves the phone; settings stay in the browse
 
 1. Open the page in Safari (iPhone) or Chrome (Android). On iPhone: Share > Add to Home Screen, then open it from
    the home-screen icon (it keeps its own settings, separate from Safari).
-2. Enter the car's name, wheelbase and track (spec sheet or owner's manual), and how the phone sits in the car.
+2. Enter the car's name, wheelbase and track (spec sheet or owner's manual), and how the phone sits in the car:
+   flat, upright, or any angle (pick the edge that points to the front, then set camp level).
 3. Tap Start and allow motion access.
 4. Park where you call level (check with a spirit level), then Settings > Set camp level here.
 

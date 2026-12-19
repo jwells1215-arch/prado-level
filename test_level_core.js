@@ -61,5 +61,31 @@ check(near(c.pitch, 0.6, 1e-9) && near(c.roll, 0.5, 1e-9), 'camp level offset');
 var t = L.turnaround(1.2, 0.4, -0.6, 0.0);
 check(near(t.offPitch, 0.3, 1e-9) && near(t.slopePitch, 0.9, 1e-9), 'turn-around');
 
+/* any angle: a phone leaning at an odd angle in a mount. Rotate the phone by an arbitrary rotation, capture up
+   with the car level, then tilt the car nose down 2 and left down 1. */
+function rot(ax, deg) { var c = Math.cos(deg * D), s = Math.sin(deg * D);
+  if (ax === 'x') return [[1,0,0],[0,c,-s],[0,s,c]]; if (ax === 'y') return [[c,0,s],[0,1,0],[-s,0,c]]; return [[c,-s,0],[s,c,0],[0,0,1]]; }
+function mul(A, B) { return A.map(function (r) { return [0,1,2].map(function (j) { return r[0]*B[0][j] + r[1]*B[1][j] + r[2]*B[2][j]; }); }); }
+function mv(A, v) { return A.map(function (r) { return r[0]*v[0] + r[1]*v[1] + r[2]*v[2]; }); }
+function T(A) { return [0,1,2].map(function (i) { return [A[0][i], A[1][i], A[2][i]]; }); }
+/* phone axes in the body frame: start "top to the front, screen up" (phone x = body right = -y, phone y = body x,
+   phone z = body z), then lean it 35 degrees back and 20 degrees to the side, and twist it 3 degrees. */
+var P0 = [[0,1,0],[-1,0,0],[0,0,1]];               /* columns: phone x, y, z in body coords */
+var M = mul(mul(mul(rot('z', 3), rot('y', 20)), rot('x', 35)), T(T(P0)));
+function phoneReading(p, r) { return mv(T(M), reaction(p, r)); }   /* body vector into phone coords */
+var up0 = L.unit(phoneReading(0, 0));
+var bA = L.bodyAny(L.unit(phoneReading(2, 1)), up0, 'top');
+var aA = L.angles(bA);
+check(near(aA.pitch, 2, 0.15) && near(aA.roll, 1, 0.15), 'any angle (3 degree twist allowed for) ' + aA.pitch.toFixed(3) + ' ' + aA.roll.toFixed(3));
+var M2 = mul(mul(rot('y', 20), rot('x', 35)), T(T(P0)));
+var up2 = L.unit(mv(T(M2), reaction(0, 0)));
+var a2 = L.angles(L.bodyAny(L.unit(mv(T(M2), reaction(2, 1))), up2, 'top'));
+check(near(a2.pitch, 2, 0.001) && near(a2.roll, 1, 0.001), 'any angle exact ' + a2.pitch.toFixed(4) + ' ' + a2.roll.toFixed(4));
+check(L.bodyAny([0, 0, 1], [0, 0, 1], 'screen') === null, 'edge straight up gives null');
+/* orientation up: flat = screen up, upright = top up */
+var u = L.upFromOrientation(0, 0); check(near(u[2], 1, 1e-9), 'orientation flat');
+u = L.upFromOrientation(90, 0); check(near(u[1], 1, 1e-9), 'orientation upright');
+u = L.upFromOrientation(0, 30); check(near(u[0], -0.5, 1e-9) && near(u[2], Math.cos(30 * D), 1e-9), 'orientation gamma');
+
 console.log((n - fails) + '/' + n + ' checks passed');
 process.exit(fails ? 1 : 0);
