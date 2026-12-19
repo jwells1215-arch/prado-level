@@ -101,6 +101,14 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
 .plist button{display:flex;justify-content:space-between;align-items:center}
 .storeline{font-size:13.5px;line-height:1.4;color:var(--muted);margin-top:8px}
 .storeline.bad{color:var(--warn)}
+.levbox{border:1.5px solid var(--border);border-radius:12px;padding:10px;margin-top:10px}
+.levbox.on{border-color:var(--checked)}
+.levhead{display:flex;align-items:center;gap:10px;width:100%;min-height:44px;background:none;border:0;color:var(--text);font:inherit;font-size:16px;text-align:left;padding:0}
+.levhead .tick{flex:none;width:26px;height:26px;border-radius:7px;border:1.5px solid var(--border);display:flex;align-items:center;justify-content:center;font-size:17px}
+.levbox.on .tick{background:var(--checked);border-color:var(--checked);color:var(--seltext)}
+.levgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px}
+.levgrid small{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
+.levrm{margin-top:10px;background:none;border:0;color:var(--warn);font:inherit;font-size:14px;text-decoration:underline;padding:6px 0}
 .srclink{display:block;color:var(--text);margin-top:6px;text-decoration:underline;text-underline-offset:2px}
 .capture{font:900 56px/1 'Doto',monospace;text-align:center;margin:18px 0 8px}
 </style>
@@ -198,20 +206,13 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
 
   <div class="card">
     <div class="cap">Levellers</div>
-    <div class="field"><label>What you carry</label><div class="seg col" id="presetSeg"></div></div>
-    <div class="storeline" id="presetNote"></div>
-    <div class="field"><label>Name</label><input type="text" id="levName" maxlength="24" placeholder="e.g. TRED boards"></div>
-    <div class="field"><label>Kind</label><div class="seg" id="kindSeg"></div></div>
-    <div class="field" id="hField"><label id="hLabel">Heights (mm)</label>
-      <div class="trio">
-        <div><input type="number" inputmode="numeric" id="h0"><small id="h0l"></small></div>
-        <div><input type="number" inputmode="numeric" id="h1"><small id="h1l"></small></div>
-        <div><input type="number" inputmode="numeric" id="h2"><small id="h2l"></small></div>
-      </div>
-    </div>
+    <p class="small" style="margin-top:6px">Tick everything you carry. The plan picks the best one for each wheel and never uses more than you have.</p>
+    <div id="levPresets"></div>
+    <div id="levCustom"></div>
+    <button class="btn" id="levAdd" style="margin-top:12px">Add your own leveller</button>
     <p>The presets are the makers' heights. The lift under a loaded tyre is usually a bit less (the tyre squashes
-      and the board beds in), so drive onto one on the car and measure if you can. 0 = not measured, and the plan
-      then gives mm only.</p>
+      and the board beds in), so drive onto one on the car and measure if you can. A lift of 0 = not measured, and
+      that one is left out of the plan.</p>
   </div>
 
   <div class="card">
@@ -277,12 +278,42 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
   var DEF = {
     mount: 'auto', frontEdge: 'auto', tol: 0.3,
     wheelbase: 0, trackF: 0, trackR: 0, trackMeasured: false,   /* 0 = not set: the setup sheet asks */
-    lev: { name: '', kind: 'none', h: [0, 0, 0] },
+    levs: [],   /* every leveller carried (19 Dec 2026); was lev, one set only */
     cal: { valid: false, offPitch: 0, offRoll: 0, at: 0 }
   };
   var $ = function (id) { return document.getElementById(id); };
   var saveState = { ok: null, at: 0 };
 
+  /* Leveller presets (research 19 Dec 2026). Heights are the makers' or retailers' figures, not measured lift.
+     Lengths are not published in what we found, so they start at 0 (measure yours). How many: what usually comes
+     in the box, change it to what you carry. */
+  var LEV_PRESETS = {
+    tred_ramp: { label: 'TRED GT Levelling Ramp', name: 'TRED ramp', kind: 'ramp', h: [110, 0, 0], qty: 2,
+      note: 'TRED: "up to 110 mm of levelling lift", depending on tyre size. A continuous ramp: drive up until level. Add its length (bottom to top) and the plan says about how far up to drive.',
+      links: [['TRED Levelling Pack (Rhino-Rack)', 'https://www.rhinorack.com/en-au/products/brands/tred/tred/tred-levelling-pack_tgtlvlpk'],
+        ['TRED GT Levelling Pack brochure', 'https://cdn.asp.events/CLIENT_Exhibiti_030C4FB2_97AC_2262_74166DECA5FD4BAB/sites/4x4Brisbane2022/media/libraries/brochures/16946-TRED_GTLevellerA4-Feb-2023.pdf']] },
+    tred_compact: { label: 'TRED GT Compact boards', name: 'GT Compact', kind: 'board', h: [62, 84, 0], qty: 2,
+      note: 'Retailer figures: 62 mm one board, 84 mm a nested pair. Overall heights, so the real lift is a little less.',
+      links: [['TRED GT Compact (BCF)', 'https://www.bcf.com.au/p/tred-compact-gt-recovery-board/658116.html'],
+        ['TRED GT Compact (Tigerexped, heights)', 'https://www.tigerexped.de/tred-gt-compact-recovery-boards']] },
+    maxtrax: { label: 'MAXTRAX MKII', name: 'MAXTRAX', kind: 'board', h: [70, 84, 0], qty: 2,
+      note: 'MAXTRAX: 70 mm high. About 84 mm for two stacked (a retailer figure, not checked). MAXTRAX say they are not meant to be used as a ramp.',
+      links: [['MAXTRAX FAQ (size, not a ramp)', 'https://maxtrax.com.au/pages/faqs'],
+        ['MAXTRAX MKII (Cali Raised, stacked height)', 'https://caliraisedoffroad.com/products/maxtrax-mkii-recovery-tracks']] }
+  };
+  var LEV_KINDS = { board: 1, ramp: 1, steps: 1 };
+  function clampInt(v, lo, hi, d) { v = Math.round(+v); return v >= lo && v <= hi ? v : d; }
+  /* One carried leveller: {id, preset ('custom' or a LEV_PRESETS key), name, kind, h[3], len, qty}. */
+  function fixLev(x) {
+    x = x || {};
+    var q = LEV_PRESETS[x.preset];
+    var kind = LEV_KINDS[x.kind] ? x.kind : q ? q.kind : 'board';
+    var h = Array.isArray(x.h) ? x.h : q ? q.h : [0, 0, 0];
+    return { id: x.id || 'l' + Math.random().toString(36).slice(2, 8), preset: q ? x.preset : 'custom',
+      name: String(x.name || (q ? q.name : 'Leveller')).slice(0, 16), kind: kind,
+      h: [0, 1, 2].map(function (i) { return clampInt(h[i] || 0, 0, 500, 0); }),
+      len: clampInt(x.len || 0, 0, 3000, 0), qty: clampInt(x.qty || (q ? q.qty : 1), 1, 8, 1) };
+  }
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
   function newId() { return 'p' + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36); }
   function fixProfile(p) {
@@ -293,6 +324,9 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
        phone angle in it, so it is cleared and asked for again. */
     out.mount = 'auto'; out.frontEdge = 'auto';
     if (out.cal && out.cal.valid && !out.cal.up) out.cal = clone(DEF.cal);
+    /* One leveller set (lev) becomes the list of what you carry (levs). */
+    if (!Array.isArray(p.levs) && p.lev && p.lev.kind && p.lev.kind !== 'none') out.levs = [p.lev];
+    out.levs = (Array.isArray(out.levs) ? out.levs : []).slice(0, 12).map(fixLev);
     out.id = p.id || newId();
     out.name = (p.name || 'My car').slice(0, 20);
     return out;
@@ -556,8 +590,7 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
   function plan(raw) {
     var c = L.correct(S.cal, raw.pitch, raw.roll);
     var lf = L.lifts(c.pitch, c.roll, S.wheelbase, S.trackF, S.trackR);
-    var lev = S.lev.kind === 'none' ? null : S.lev;
-    var adv = lf.lift.map(function (mm, i) { return L.advice(lev, mm, i === lf.lowest); });
+    var adv = L.planLevs(S.levs, lf.lift, lf.lowest);
     return { c: c, lf: lf, adv: adv };
   }
 
@@ -610,28 +643,31 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     } else {
       var P = plan(rd.raw);
       var settling = rd.kind === 'settling';
-      var tooMuch = false, toRaise = 0;
+      var tooMuch = false, shortOf = false, toRaise = 0, usedNames = [];
       for (var j = 0; j < 4; j++) {
         var a = P.adv[j];
         if (a.code === 'toomuch') tooMuch = true;
+        if (a.code === 'short') shortOf = true;
+        if (a.code === 'lev' && usedNames.indexOf(S.levs[a.item].name) < 0) usedNames.push(S.levs[a.item].name);
         if (P.lf.lift[j] > 0) toRaise++;
       }
       var steep = Math.abs(P.c.pitch) > 8 || Math.abs(P.c.roll) > 8;
       var isLevel = !settling && calOk && Math.abs(P.c.pitch) <= S.tol && Math.abs(P.c.roll) <= S.tol;
       for (var k = 0; k < 4; k++) {
         var ad = P.adv[k];
-        var style = settling ? '' : isLevel ? 'none' : ad.code === 'lowest' ? 'lowest' : ad.code === 'toomuch' ? 'toomuch' : ad.code === 'none' ? 'none' : '';
+        var style = settling ? '' : isLevel ? 'none' : ad.code === 'lowest' ? 'lowest' : ad.code === 'toomuch' || ad.code === 'short' ? 'toomuch' : ad.code === 'none' ? 'none' : '';
         setTile(k, steep ? '--' : isLevel ? 0 : P.lf.lift[k], settling ? 'settling' : isLevel ? 'nothing to raise' : steep ? '' : ad.text, style);
       }
       $('pNum').innerHTML = fmt1(P.c.pitch); $('rNum').innerHTML = fmt1(P.c.roll);
       $('pWords').textContent = L.pitchWords(P.c.pitch); $('rWords').textContent = L.rollWords(P.c.roll);
       var v = $('verdict');
       v.className = 'verdict';
-      var levName = S.lev.kind !== 'none' && S.lev.name ? S.lev.name : '';
+      var levName = usedNames.join(' + ');
       if (settling) v.textContent = 'Hold still';
       else if (isLevel) { v.className = 'verdict big'; v.textContent = 'LEVEL'; }
       else if (steep) v.textContent = 'Too steep to level here. Try another spot.';
-      else if (tooMuch) v.textContent = 'More than the ' + (levName || 'levellers') + ' can lift. Try another spot, or point the nose uphill.';
+      else if (tooMuch) v.textContent = 'More than your levellers can lift. Try another spot, or point the nose uphill.';
+      else if (shortOf) v.textContent = 'Not enough levellers to go round. Try another spot.';
       else if (toRaise === 0) v.textContent = 'Nothing to raise';
       else v.textContent = 'Raise ' + toRaise + ' wheel' + (toRaise === 1 ? '' : 's') + (levName ? ' · using ' + levName : '');
 
@@ -679,25 +715,6 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
       el.appendChild(b);
     });
   }
-  /* Leveller presets (research 19 Dec 2026). Heights are the makers' or retailers' figures, not measured lift. */
-  var LEV_PRESETS = {
-    tred_ramp: { label: 'TRED GT Levelling Ramp', name: 'TRED GT ramp', kind: 'ramp', h: [110, 0, 0],
-      note: 'TRED: "up to 110 mm of levelling lift", depending on tyre size. A continuous ramp: drive up until level.',
-      links: [['TRED Levelling Pack (Rhino-Rack)', 'https://www.rhinorack.com/en-au/products/brands/tred/tred/tred-levelling-pack_tgtlvlpk'],
-        ['TRED GT Levelling Pack brochure', 'https://cdn.asp.events/CLIENT_Exhibiti_030C4FB2_97AC_2262_74166DECA5FD4BAB/sites/4x4Brisbane2022/media/libraries/brochures/16946-TRED_GTLevellerA4-Feb-2023.pdf']] },
-    tred_compact: { label: 'TRED GT Compact boards', name: 'TRED GT Compact', kind: 'board', h: [62, 84, 0],
-      note: 'Retailer figures: 62 mm one board, 84 mm a nested pair. Overall heights, so the real lift is a little less.',
-      links: [['TRED GT Compact (BCF)', 'https://www.bcf.com.au/p/tred-compact-gt-recovery-board/658116.html'],
-        ['TRED GT Compact (Tigerexped, heights)', 'https://www.tigerexped.de/tred-gt-compact-recovery-boards']] },
-    maxtrax: { label: 'MAXTRAX MKII', name: 'MAXTRAX MKII', kind: 'board', h: [70, 84, 0],
-      note: 'MAXTRAX: 70 mm high. About 84 mm for two stacked (a retailer figure, not checked). MAXTRAX say they are not meant to be used as a ramp.',
-      links: [['MAXTRAX FAQ (size, not a ramp)', 'https://maxtrax.com.au/pages/faqs'],
-        ['MAXTRAX MKII (Cali Raised, stacked height)', 'https://caliraisedoffroad.com/products/maxtrax-mkii-recovery-tracks']] },
-    custom: { label: 'Something else (enter it below)' }
-  };
-  var KIND_LABELS = {
-    none: ['', '', ''], steps: ['Step 1', 'Step 2', 'Step 3'], board: ['One board', 'Nested pair', ''], ramp: ['Max lift', '', '']
-  };
   function fillSettings() {
     var pl = $('profSeg'); pl.innerHTML = '';
     R.profiles.forEach(function (p) {
@@ -714,30 +731,8 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     storeLine();
     profRow();
     seg('tolSeg', [[0.2, '0.2°'], [0.3, '0.3°'], [0.5, '0.5°']], S.tol, function (v) { S.tol = v; });
-    var pk = S.lev.preset && LEV_PRESETS[S.lev.preset] ? S.lev.preset : S.lev.preset === 'none' || (S.lev.kind === 'none' && !S.lev.name) ? 'none' : 'custom';
-    seg('presetSeg', [['none', 'Nothing (mm only)']].concat(Object.keys(LEV_PRESETS).map(function (k) { return [k, LEV_PRESETS[k].label]; })), pk, function (k) {
-      if (k === 'none') S.lev = { name: '', kind: 'none', h: [0, 0, 0], preset: 'none' };
-      else if (k === 'custom') S.lev.preset = 'custom';
-      else { var q = LEV_PRESETS[k]; S.lev = { name: q.name, kind: q.kind, h: q.h.slice(), preset: k }; }
-    });
-    var pn = $('presetNote'); pn.textContent = LEV_PRESETS[pk] && LEV_PRESETS[pk].note ? LEV_PRESETS[pk].note : '';
-    ((LEV_PRESETS[pk] && LEV_PRESETS[pk].links) || []).forEach(function (l) {
-      var a = document.createElement('a');
-      a.href = l[1]; a.target = '_blank'; a.rel = 'noopener'; a.textContent = l[0];
-      a.className = 'srclink';
-      pn.appendChild(a);
-    });
-    seg('kindSeg', [['none', 'mm only'], ['steps', 'Steps'], ['board', 'Boards'], ['ramp', 'Ramp']], S.lev.kind, function (v) { S.lev.kind = v; S.lev.preset = 'custom'; });
+    fillLevs();
     seg('trackSeg', [[false, 'Spec sheet'], [true, 'Measured']], S.trackMeasured, function (v) { S.trackMeasured = v; });
-    var labels = KIND_LABELS[S.lev.kind] || KIND_LABELS.none;
-    $('hField').classList.toggle('hide', S.lev.kind === 'none');
-    for (var i = 0; i < 3; i++) {
-      $('h' + i).parentNode.classList.toggle('hide', !labels[i]);
-      $('h' + i + 'l').textContent = labels[i];
-      $('h' + i).value = S.lev.h[i] || '';
-    }
-    $('hLabel').textContent = S.lev.kind === 'steps' ? 'Step heights, from the ground (mm)' : 'Lift (mm)';
-    $('levName').value = S.lev.name;
     $('wb').value = S.wheelbase || ''; $('tf').value = S.trackF || ''; $('tr').value = S.trackR || '';
     $('calWords').textContent = S.cal.valid
       ? 'Set ' + dayName(S.cal.at) + ' at ' + hhmm(S.cal.at) + '. Set it again if the phone or its mount moves.'
@@ -745,9 +740,81 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     $('calReset').classList.toggle('hide', !S.cal.valid);
     $('mountWords').textContent = 'flat, upright in a mount or leaning, as long as it stays put';
   }
+  /* Levellers carried (19 Dec 2026): a tick box per preset, then your own. Each shows its lift, length and how many. */
+  var LEV_FIELDS = {
+    board: [['h0', 'One board (mm)'], ['h1', 'Two stacked (mm)'], ['len', 'Length (mm)'], ['qty', 'How many']],
+    ramp: [['h0', 'Max lift (mm)'], ['len', 'Length, bottom to top (mm)'], ['qty', 'How many']],
+    steps: [['h0', 'Step 1 height (mm)'], ['h1', 'Step 2 height (mm)'], ['h2', 'Step 3 height (mm)'], ['len', 'Length (mm)'], ['qty', 'How many']]
+  };
+  function levFields(lv, box) {
+    var g = document.createElement('div'); g.className = 'levgrid';
+    LEV_FIELDS[lv.kind].forEach(function (f) {
+      var d = document.createElement('div'), sm = document.createElement('small'), inp = document.createElement('input');
+      sm.textContent = f[1]; inp.type = 'number'; inp.inputMode = 'numeric';
+      var cur = f[0] === 'len' ? lv.len : f[0] === 'qty' ? lv.qty : lv.h[+f[0].slice(1)];
+      inp.value = cur || (f[0] === 'qty' ? 1 : '');
+      inp.placeholder = f[0] === 'len' ? 'not measured' : '0';
+      inp.onchange = function () {
+        if (f[0] === 'len') lv.len = clampInt(inp.value || 0, 0, 3000, lv.len);
+        else if (f[0] === 'qty') lv.qty = clampInt(inp.value, 1, 8, lv.qty);
+        else lv.h[+f[0].slice(1)] = clampInt(inp.value || 0, 0, 500, lv.h[+f[0].slice(1)]);
+        save(); fillSettings();
+      };
+      d.appendChild(sm); d.appendChild(inp); g.appendChild(d);
+    });
+    box.appendChild(g);
+  }
+  function fillLevs() {
+    var pre = $('levPresets'); pre.innerHTML = '';
+    Object.keys(LEV_PRESETS).forEach(function (k) {
+      var q = LEV_PRESETS[k], lv = S.levs.filter(function (x) { return x.preset === k; })[0];
+      var box = document.createElement('div'); box.className = 'levbox' + (lv ? ' on' : '');
+      var hd = document.createElement('button'); hd.className = 'levhead';
+      hd.innerHTML = '<span class="tick"></span><span></span>';
+      hd.firstChild.textContent = lv ? '✓' : '';
+      hd.lastChild.textContent = q.label;
+      hd.onclick = function () {
+        if (lv) S.levs = S.levs.filter(function (x) { return x !== lv; });
+        else S.levs.push(fixLev({ preset: k }));
+        save(); fillSettings();
+      };
+      box.appendChild(hd);
+      if (lv) {
+        levFields(lv, box);
+        var pn = document.createElement('div'); pn.className = 'storeline'; pn.textContent = q.note;
+        q.links.forEach(function (l) {
+          var a = document.createElement('a'); a.href = l[1]; a.target = '_blank'; a.rel = 'noopener'; a.textContent = l[0]; a.className = 'srclink';
+          pn.appendChild(a);
+        });
+        box.appendChild(pn);
+      }
+      pre.appendChild(box);
+    });
+    var cu = $('levCustom'); cu.innerHTML = '';
+    S.levs.forEach(function (lv) {
+      if (lv.preset !== 'custom') return;
+      var box = document.createElement('div'); box.className = 'levbox on';
+      var nm = document.createElement('input'); nm.type = 'text'; nm.maxLength = 16; nm.value = lv.name; nm.placeholder = 'Name, e.g. Blocks';
+      nm.onchange = function () { lv.name = nm.value.trim().slice(0, 16) || 'Leveller'; save(); };
+      box.appendChild(nm);
+      var sg = document.createElement('div'); sg.className = 'seg'; sg.style.marginTop = '8px';
+      [['board', 'Boards'], ['ramp', 'Ramp'], ['steps', 'Steps']].forEach(function (it) {
+        var b = document.createElement('button'); b.textContent = it[1];
+        if (lv.kind === it[0]) b.className = 'on';
+        b.onclick = function () { lv.kind = it[0]; save(); fillSettings(); };
+        sg.appendChild(b);
+      });
+      box.appendChild(sg);
+      levFields(lv, box);
+      var rm = document.createElement('button'); rm.className = 'levrm'; rm.textContent = 'Remove ' + lv.name;
+      rm.onclick = function () { S.levs = S.levs.filter(function (x) { return x !== lv; }); save(); fillSettings(); };
+      box.appendChild(rm);
+      cu.appendChild(box);
+    });
+    $('levAdd').disabled = S.levs.length >= 12;
+  }
+  $('levAdd').onclick = function () { S.levs.push(fixLev({ preset: 'custom', name: 'My leveller', kind: 'board', qty: 2 })); save(); fillSettings(); };
   function num(id, lo, hi, dflt) { var v = parseInt($(id).value, 10); return v >= lo && v <= hi ? v : dflt; }
-  ['h0', 'h1', 'h2'].forEach(function (id, i) { $(id).onchange = function () { S.lev.h[i] = num(id, 0, 500, 0); S.lev.preset = 'custom'; save(); fillSettings(); }; });
-  $('levName').onchange = function () { S.lev.name = $('levName').value.trim().slice(0, 24); save(); };
   $('wb').onchange = function () { S.wheelbase = num('wb', 1000, 5000, S.wheelbase); save(); fillSettings(); };
   $('tf').onchange = function () { S.trackF = num('tf', 800, 3000, S.trackF); save(); fillSettings(); };
   $('tr').onchange = function () { S.trackR = num('tr', 800, 3000, S.trackR); save(); fillSettings(); };
@@ -775,11 +842,11 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     save(); refreshAll();
   };
   /* ---- share settings between phones: a code, no server ----
-     CAMPLEVEL1: + base64 of JSON {v:1, profiles:[{name, mount, tol, wheelbase, trackF, trackR, trackMeasured, lev}]}.
+     CAMPLEVEL1: + base64 of JSON {v:1, profiles:[{name, mount, tol, wheelbase, trackF, trackR, trackMeasured, levs}]}.
      Camp levels never travel. Bringing in: a profile with the same name gets the levellers, car figures and
      tolerance and keeps this phone's own position and camp level; a new name is added with no camp level. */
   var CODE_PREFIX = 'CAMPLEVEL1:';
-  var SHARE_KEYS = ['mount', 'frontEdge', 'tol', 'wheelbase', 'trackF', 'trackR', 'trackMeasured', 'lev'];
+  var SHARE_KEYS = ['mount', 'frontEdge', 'tol', 'wheelbase', 'trackF', 'trackR', 'trackMeasured', 'levs'];
   function shareMsg(t, bad) { var el = $('shareMsg'); el.textContent = t; el.className = 'storeline' + (bad ? ' bad' : ''); }
   function makeCode() {
     var out = { v: 1, profiles: R.profiles.map(function (p) {
@@ -832,7 +899,7 @@ input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;bo
     var firstNew = null;
     plan.forEach(function (x) {
       var f = fixProfile(Object.assign({}, x.p, { name: x.name }));
-      if (x.have) { ['tol', 'wheelbase', 'trackF', 'trackR', 'trackMeasured', 'lev'].forEach(function (k) { x.have[k] = f[k]; }); }
+      if (x.have) { ['tol', 'wheelbase', 'trackF', 'trackR', 'trackMeasured', 'levs'].forEach(function (k) { x.have[k] = f[k]; }); }
       else { f.id = newId(); f.cal = clone(DEF.cal); R.profiles.push(f); if (!firstNew) firstNew = f.id; }
     });
     var kept = R.profiles.filter(function (q) { return !blank(q); });

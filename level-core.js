@@ -160,6 +160,73 @@
     return { code: 'toomuch', text: 'more than the ramp (' + h[0] + ')' };
   }
 
+  /* Several levellers carried at once (phone only, 19 Dec 2026). levs: [{name, kind 'board'|'ramp'|'steps',
+     h:[one, pair or step 2, step 3], len (ramp length in mm, 0 = not measured), qty}]. Picks one option per
+     wheel that needs lift, never using more pieces than carried: most wheels covered first, then the snuggest
+     fit (least spare height), then the fewest pieces. Returns one {code, text} per wheel. */
+  function stepsText(h0, lift) {
+    var halves = Math.round(2 * lift / h0);
+    if (halves < 1) return 'under half a step';
+    if (halves % 2 === 0) return (halves / 2) + ' step' + (halves === 2 ? '' : 's');
+    return 'about ' + (halves / 2).toFixed(1) + ' steps';
+  }
+  function levOptions(levs) {
+    var opts = [];
+    (levs || []).forEach(function (lv, n) {
+      var h = lv.h || [0, 0, 0], qty = lv.qty || 1;
+      if (!(h[0] > 0)) return;
+      if (lv.kind === 'board') {
+        opts.push({ item: n, uses: 1, max: h[0], text: function () { return lv.name + ' · 1 board'; } });
+        if (h[1] > 0 && qty >= 2) opts.push({ item: n, uses: 2, max: h[1], text: function () { return lv.name + ' · pair'; } });
+      } else if (lv.kind === 'ramp') {
+        opts.push({ item: n, uses: 1, max: h[0], text: function (lift) {
+          if (lv.len > 0) return lv.name + ' · about ' + Math.round(Math.min(1, lift / h[0]) * lv.len / 10) * 10 + ' mm up';
+          return lv.name + ' · creep up';
+        } });
+      } else if (lv.kind === 'steps') {
+        opts.push({ item: n, uses: 1, max: maxLift(lv), text: function (lift) { return lv.name + ' · ' + stepsText(h[0], lift); } });
+      }
+    });
+    return opts;
+  }
+  function planLevs(levs, lift, lowest) {
+    var out = lift.map(function (mm, i) {
+      return i === lowest ? { code: 'lowest', text: 'lowest · leave it' } : mm <= 0 ? { code: 'none', text: 'nothing to raise' } : null;
+    });
+    var need = [];
+    lift.forEach(function (mm, i) { if (!out[i]) need.push(i); });
+    if (!need.length) return out;
+    var carried = (levs || []).filter(function (lv) { return lv && (lv.qty || 1) > 0; });
+    if (!carried.length) { need.forEach(function (i) { out[i] = { code: 'mm', text: 'raise ' + lift[i] + ' mm' }; }); return out; }
+    var opts = levOptions(levs);
+    if (!opts.length) { need.forEach(function (i) { out[i] = { code: 'mm', text: 'raise ' + lift[i] + ' mm · lift not set' }; }); return out; }
+    var best = null, pick = [], used = {};
+    (function walk(k, covered, spare, pieces) {
+      if (k === need.length) {
+        if (!best || covered > best.covered || (covered === best.covered && (spare < best.spare || (spare === best.spare && pieces < best.pieces))))
+          best = { covered: covered, spare: spare, pieces: pieces, pick: pick.slice() };
+        return;
+      }
+      var mm = lift[need[k]];
+      opts.forEach(function (o) {
+        var lv = levs[o.item];
+        if (o.max + 2 < mm || (used[o.item] || 0) + o.uses > (lv.qty || 1)) return;
+        used[o.item] = (used[o.item] || 0) + o.uses; pick.push(o);
+        walk(k + 1, covered + 1, spare + Math.max(0, o.max - mm), pieces + o.uses);
+        pick.pop(); used[o.item] -= o.uses;
+      });
+      pick.push(null); walk(k + 1, covered, spare, pieces); pick.pop();
+    })(0, 0, 0, 0);
+    var top = Math.max.apply(null, opts.map(function (o) { return o.max; }));
+    need.forEach(function (i, k) {
+      var o = best.pick[k];
+      if (o) out[i] = { code: 'lev', text: o.text(lift[i]), item: o.item };
+      else if (lift[i] > top + 2) out[i] = { code: 'toomuch', text: 'more than you carry (' + top + ')' };
+      else out[i] = { code: 'short', text: 'none left for this wheel' };
+    });
+    return out;
+  }
+
   function pitchWords(p) { return Math.abs(p) < 0.05 ? 'level' : p > 0 ? 'nose down' : 'nose up'; }
   function rollWords(r) { return Math.abs(r) < 0.05 ? 'level' : r > 0 ? 'left side down' : 'right side down'; }
 
@@ -167,7 +234,7 @@
     FL: FL, FR: FR, RL: RL, RR: RR, MOUNTS: MOUNTS, FRONT_EDGES: FRONT_EDGES,
     upFromOrientation: upFromOrientation, bodyAny: bodyAny, unit: unit, dot: dot, autoEdge: autoEdge, snapUp: snapUp,
     toBody: toBody, angles: angles, correct: correct, turnaround: turnaround, round5: round5,
-    lifts: lifts, maxLift: maxLift, advice: advice, pitchWords: pitchWords, rollWords: rollWords,
+    lifts: lifts, maxLift: maxLift, advice: advice, planLevs: planLevs, pitchWords: pitchWords, rollWords: rollWords,
     WHEEL_NAMES: ['FRONT LEFT', 'FRONT RIGHT', 'REAR LEFT', 'REAR RIGHT']
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
