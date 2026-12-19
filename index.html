@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Level">
+<meta name="theme-color" content="#040604">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>Prado Level</title>
+<!--
+  Camp levelling on the phone (19 Dec 2026). The dash's Camp > Level plan (docs/P4_LEVEL_DESIGN.md, approved
+  14 Dec) driven by the phone's own motion sensors, for use before the dash's tilt sensor is fitted and as a backup.
+  Everything runs on the phone: no Garage, no Wi-Fi, no data leaves the phone. Settings stay in this browser.
+  Read-only advice on a screen. Maths: level-core.js (a port of the dash's level_core.c).
+  Not built here (stays on the dash): KEEP GOING / STOP while creeping onto the levellers.
+-->
+<style>
+@font-face{font-family:'Doto';src:url('fonts/doto-900-round-latin.woff2') format('woff2');font-weight:100 900;font-display:block}
+@font-face{font-family:'Space Grotesk';src:url('fonts/space-grotesk-400-700-latin.woff2') format('woff2');font-weight:400 700;font-display:swap}
+:root{
+  --bg:#040604;--card:#121813;--border:#36403A;--title:#958F80;--text:#EEE8DA;--muted:#AFAA9C;
+  --warn:#D39A43;--alert:#FF5A4E;--btn:#161D17;--checked:#E2D6BB;--seltext:#1A1A12;--segoff:#1E2620;--pressed:#1B221C;
+}
+:root.night{
+  --bg:#010201;--card:#0A0F0B;--border:#26302A;--title:#7C786C;--text:#BDB8AB;--muted:#8C887C;
+  --warn:#AE7E37;--alert:#E04B40;--btn:#0C110D;--checked:#4A463C;--seltext:#BEB9AC;--segoff:#111712;--pressed:#101511;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;overflow-x:hidden;background:var(--bg);color:var(--text);font-family:'Space Grotesk',system-ui,sans-serif;
+  -webkit-user-select:none;user-select:none;-webkit-text-size-adjust:100%}
+body{padding:max(12px,env(safe-area-inset-top)) 12px max(16px,env(safe-area-inset-bottom))}
+.top{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.top h1{font:900 26px/1 'Doto',monospace;letter-spacing:1px;margin:0;flex:1}
+.iconbtn{min-width:48px;height:48px;border-radius:24px;border:1.5px solid var(--border);background:var(--btn);color:var(--text);
+  font:600 15px 'Space Grotesk',sans-serif;padding:0 14px}
+.iconbtn:active,.btn:active{background:var(--pressed)}
+.card{background:var(--card);border-radius:16px;padding:14px;margin-bottom:10px}
+.cap{font-size:13px;letter-spacing:1.2px;text-transform:uppercase;color:var(--title);font-weight:500}
+.row{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.small{font-size:13px;color:var(--muted)}
+.plan{display:grid;grid-template-columns:minmax(0,1fr) 46px minmax(0,1fr);grid-template-rows:auto auto;gap:8px;margin-top:10px}
+.tile{min-width:0;border:1.5px solid var(--border);border-radius:12px;padding:10px 10px 9px;min-height:118px;display:flex;flex-direction:column}
+.tile.lowest,.tile.none{border-style:dashed}
+.tile.toomuch{border-color:var(--warn)}
+.tile .cap{font-size:11.5px}
+.num{font-family:'Doto',monospace;font-weight:900;color:var(--text);line-height:1}
+.tile .num{font-size:50px;margin:8px 0 2px}
+.tile .unit,.unit{font-size:16px;color:var(--muted);margin-left:4px}
+.tile.lowest .num,.tile.none .num,.muted .num{color:var(--muted)}
+.tile .adv{font-size:13px;color:var(--muted);margin-top:auto}
+.tile.toomuch .adv{color:var(--warn)}
+.car{grid-row:1/3;grid-column:2;border:2px solid var(--border);border-radius:18px;display:flex;flex-direction:column;
+  align-items:center;justify-content:space-between;padding:10px 0;font-size:11px;letter-spacing:1px;color:var(--title);font-weight:600}
+.car .arrow{font-size:14px;line-height:1}
+.angles{display:flex;gap:26px;margin-top:6px}
+.angles .num{font-size:40px}
+.angles .deg{font-family:'Doto',monospace;font-weight:900;font-size:22px;vertical-align:top;color:var(--text)}
+.num .pt{font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:.55em;margin:0 1px}
+.angles .words{font-size:15px;color:var(--muted);margin-top:2px}
+.verdict{font-size:20px;font-weight:600;margin:12px 0 8px;line-height:1.25}
+.verdict.big{font:900 64px/1 'Doto',monospace;letter-spacing:2px;margin:14px 0 4px}
+.state{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:500;letter-spacing:.3px}
+.ring{width:12px;height:12px;border-radius:50%;background:var(--text);flex:none}
+.ring.hollow{background:none;border:2px solid var(--muted)}
+.ring.warn{background:none;border:2px solid var(--warn)}
+.note{font-size:13.5px;color:var(--warn);margin-top:6px;line-height:1.35}
+.ref{font-size:13px;color:var(--muted);margin-top:6px}
+.btn{display:block;width:100%;height:64px;border-radius:32px;border:1.5px solid var(--border);background:var(--btn);color:var(--text);
+  font:600 19px 'Space Grotesk',sans-serif;margin-bottom:10px}
+.btn.primary{background:var(--checked);color:var(--seltext);border-color:var(--checked)}
+.btn.caution{border-color:var(--warn)}
+.btn:disabled{opacity:.45}
+.held{border:1.5px solid var(--checked);border-radius:12px;padding:10px 12px;margin-bottom:10px;font-size:14.5px;line-height:1.35}
+.sample{display:inline-block;font:700 11px ui-monospace,monospace;letter-spacing:1px;background:var(--checked);color:var(--seltext);border-radius:6px;padding:3px 7px;margin-bottom:8px}
+/* sheets */
+.sheet{position:fixed;inset:0;background:var(--bg);overflow:auto;padding:max(12px,env(safe-area-inset-top)) 12px max(20px,env(safe-area-inset-bottom));display:none;z-index:5}
+.sheet.open{display:block}
+.sheet h2{font-size:22px;margin:4px 0 12px;font-weight:600}
+.sheet p{font-size:15px;line-height:1.45;color:var(--muted);margin:0 0 10px}
+.field{margin:12px 0}
+.field label{display:block;font-size:13px;letter-spacing:1px;text-transform:uppercase;color:var(--title);margin-bottom:6px}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+.seg button{flex:1 1 auto;min-height:48px;border-radius:12px;border:1.5px solid var(--border);background:var(--segoff);color:var(--text);
+  font:500 15px 'Space Grotesk',sans-serif;padding:8px 10px}
+.seg button.on{background:var(--checked);color:var(--seltext);border-color:var(--checked)}
+.seg.col{flex-direction:column}
+.seg.col button{text-align:left}
+input[type=text],input[type=number]{width:100%;height:48px;border-radius:12px;border:1.5px solid var(--border);background:var(--segoff);
+  color:var(--text);font:500 18px 'Space Grotesk',sans-serif;padding:0 12px;-webkit-user-select:text;user-select:text}
+.trio{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.trio small{display:block;font-size:12px;color:var(--muted);margin-top:4px}
+.hide{display:none!important}
+.capture{font:900 56px/1 'Doto',monospace;text-align:center;margin:18px 0 8px}
+</style>
+</head>
+<body>
+
+<div class="top">
+  <h1>LEVEL</h1>
+  <button class="iconbtn" id="nightBtn" aria-label="Day or night colours">Night</button>
+  <button class="iconbtn" id="setBtn" aria-label="Settings">Settings</button>
+</div>
+
+<!-- Start: iPhone only lets a page read the motion sensors after a tap -->
+<div id="startCard" class="card">
+  <div class="cap">Before you start</div>
+  <p class="small" style="font-size:15px;line-height:1.45;margin:8px 0 14px">Put the phone in its spot in the car
+    (<span id="mountWords"></span>), park, and tap Start. The page needs your OK to read the phone's motion sensors.</p>
+  <button class="btn primary" id="startBtn">Start</button>
+  <div id="startErr" class="note hide"></div>
+</div>
+
+<div id="main" class="hide">
+  <div id="sampleTag" class="sample hide">SAMPLE · NOT LIVE</div>
+  <div id="heldBox" class="held hide"></div>
+
+  <div class="card" id="planCard">
+    <div class="row"><span class="cap">Raise each wheel</span><span class="small">Left = passenger side</span></div>
+    <div class="plan">
+      <div class="tile" id="w0"><span class="cap">Front left</span><span><span class="num">--</span><span class="unit">mm</span></span><span class="adv"></span></div>
+      <div class="car"><span class="arrow">▲</span><span>FRONT</span><span style="flex:1"></span><span>REAR</span></div>
+      <div class="tile" id="w1"><span class="cap">Front right</span><span><span class="num">--</span><span class="unit">mm</span></span><span class="adv"></span></div>
+      <div class="tile" id="w2"><span class="cap">Rear left</span><span><span class="num">--</span><span class="unit">mm</span></span><span class="adv"></span></div>
+      <div class="tile" id="w3"><span class="cap">Rear right</span><span><span class="num">--</span><span class="unit">mm</span></span><span class="adv"></span></div>
+    </div>
+  </div>
+
+  <div class="card" id="readCard">
+    <div class="angles">
+      <div><div class="cap">Pitch</div><span class="num" id="pNum">--</span><span class="deg">°</span><div class="words" id="pWords">&nbsp;</div></div>
+      <div><div class="cap">Roll</div><span class="num" id="rNum">--</span><span class="deg">°</span><div class="words" id="rWords">&nbsp;</div></div>
+    </div>
+    <div class="verdict" id="verdict">Starting</div>
+    <div class="state"><span class="ring hollow" id="ring"></span><span id="stateText">WAITING · phone sensors</span></div>
+    <div class="note hide" id="note"></div>
+    <div class="ref" id="ref"></div>
+  </div>
+
+  <button class="btn primary" id="holdBtn">Hold these numbers</button>
+</div>
+
+<!-- Settings -->
+<div class="sheet" id="setSheet">
+  <div class="top"><h2 style="flex:1;margin:0">Settings</h2><button class="iconbtn" id="setDone">Done</button></div>
+
+  <div class="card">
+    <div class="cap">Camp level</div>
+    <p style="margin-top:8px" id="calWords"></p>
+    <button class="btn primary" id="calBtn">Set camp level here</button>
+    <button class="btn caution hide" id="calReset">Clear camp level</button>
+  </div>
+
+  <div class="card">
+    <div class="field"><label>How the phone sits in the car</label><div class="seg col" id="mountSeg"></div></div>
+    <p>Changing this clears the camp level, because it was taken with the phone the other way.</p>
+  </div>
+
+  <div class="card">
+    <div class="field"><label>Call it level within</label><div class="seg" id="tolSeg"></div></div>
+  </div>
+
+  <div class="card">
+    <div class="cap">Levellers</div>
+    <div class="field"><label>Name</label><input type="text" id="levName" maxlength="24" placeholder="e.g. TRED boards"></div>
+    <div class="field"><label>Kind</label><div class="seg" id="kindSeg"></div></div>
+    <div class="field" id="hField"><label id="hLabel">Heights (mm)</label>
+      <div class="trio">
+        <div><input type="number" inputmode="numeric" id="h0"><small id="h0l"></small></div>
+        <div><input type="number" inputmode="numeric" id="h1"><small id="h1l"></small></div>
+        <div><input type="number" inputmode="numeric" id="h2"><small id="h2l"></small></div>
+      </div>
+    </div>
+    <p>Measure the lift on the car, not the box label. 0 = not measured, and the plan then gives mm only.</p>
+  </div>
+
+  <div class="card">
+    <div class="cap">Car</div>
+    <div class="trio" style="margin-top:10px">
+      <div><input type="number" inputmode="numeric" id="wb"><small>Wheelbase mm</small></div>
+      <div><input type="number" inputmode="numeric" id="tf"><small>Front track mm</small></div>
+      <div><input type="number" inputmode="numeric" id="tr"><small>Rear track mm</small></div>
+    </div>
+    <div class="field"><label>Track widths</label><div class="seg" id="trackSeg"></div></div>
+    <p>2675 / 1505 / 1510 are the factory KZJ95R figures. The -22 offset wheels make the track wider: measure
+      tyre centre to tyre centre and tick Measured.</p>
+  </div>
+
+  <p class="small" style="padding:0 4px">Everything stays on this phone. Read-only advice: check with a spirit level
+    before you trust it for anything that matters. KEEP GOING / STOP while driving onto the levellers stays on the dash.</p>
+</div>
+
+<!-- Capture camp level -->
+<div class="sheet" id="calSheet">
+  <div class="top"><h2 style="flex:1;margin:0">Set camp level</h2><button class="iconbtn" id="calCancel">Cancel</button></div>
+  <div class="card">
+    <p>1. Park where you want "level" to mean level. Check it with a spirit level on the tent base (or the fridge
+      slide, whatever you level for), and chock it until the bubble is centred.</p>
+    <p>2. Phone in its spot, the same way every time. Nobody in or out of the car.</p>
+    <p>3. Tap Capture and keep still. It waits for 3 s of stillness, then averages 3 s.</p>
+    <div class="capture" id="calNum">--</div>
+    <div class="state" style="justify-content:center"><span class="ring hollow" id="calRing"></span><span id="calState">Ready</span></div>
+  </div>
+  <button class="btn primary" id="calGo">Capture</button>
+</div>
+
+<script src="level-core.js"></script>
+<script>
+(function () {
+  'use strict';
+  var L = window.LevelCore;
+  var KEY = 'pradoLevel.v1';
+  var DEF = {
+    mount: 'flat_top_front', tol: 0.3, night: false,
+    wheelbase: 2675, trackF: 1505, trackR: 1510, trackMeasured: false,
+    lev: { name: '', kind: 'none', h: [0, 0, 0] },
+    cal: { valid: false, offPitch: 0, offRoll: 0, at: 0 }
+  };
+  var S = load();
+  var $ = function (id) { return document.getElementById(id); };
+
+  function load() {
+    try {
+      var s = JSON.parse(localStorage.getItem(KEY) || 'null');
+      if (s && typeof s === 'object') {
+        var out = JSON.parse(JSON.stringify(DEF));
+        for (var k in s) if (k in out) out[k] = s[k];
+        if (!L.MOUNTS[out.mount]) out.mount = DEF.mount;
+        return out;
+      }
+    } catch (e) { /* first run or private mode */ }
+    return JSON.parse(JSON.stringify(DEF));
+  }
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* storage off */ } }
+
+  /* ---- sensor and filter ----
+     Raw angles (before camp level) at the phone's motion rate (about 60 a second on an iPhone). "Moving" from the
+     gyro or a jolt; settled = 3 s with no movement, then the figure is the 2 s average (design section 5). */
+  var MOVE_DPS = 2.0, MOVE_G = 0.04, SETTLE_MS = 3000, AVG_MS = 2000, QUIET_MS = 2000;
+  var samples = [], lastEvent = 0, lastMove = 0, ema = null, badMount = false, started = false;
+  var held = null, sim = null;
+
+  function onSample(t, acc, rot) {
+    lastEvent = t;
+    var b = L.toBody(acc, S.mount);
+    if (!b) { badMount = true; return; }
+    badMount = false;
+    var g = Math.sqrt(acc[0] * acc[0] + acc[1] * acc[1] + acc[2] * acc[2]) / 9.80665;
+    var a = L.angles(b);
+    var rate = rot ? Math.sqrt(rot[0] * rot[0] + rot[1] * rot[1] + rot[2] * rot[2]) : 0;
+    if (rate > MOVE_DPS || Math.abs(g - 1) > MOVE_G) lastMove = t;
+    ema = ema ? { pitch: ema.pitch + 0.08 * (a.pitch - ema.pitch), roll: ema.roll + 0.08 * (a.roll - ema.roll) } : a;
+    samples.push({ t: t, p: a.pitch, r: a.roll });
+    while (samples.length && samples[0].t < t - 4000) samples.shift();
+  }
+
+  function settledAvg(now, span) {
+    var n = 0, p = 0, r = 0;
+    for (var i = samples.length - 1; i >= 0 && samples[i].t >= now - span; i--) { p += samples[i].p; r += samples[i].r; n++; }
+    return n >= 10 ? { pitch: p / n, roll: r / n, n: n } : null;
+  }
+
+  /* What the screen shows now: {kind: 'live'|'settling'|'quiet'|'badmount', raw:{pitch,roll}} */
+  function reading(now) {
+    if (!lastEvent || now - lastEvent > QUIET_MS) return { kind: 'quiet' };
+    if (badMount) return { kind: 'badmount' };
+    var settled = now - lastMove >= SETTLE_MS;
+    if (settled) { var a = settledAvg(now, AVG_MS); if (a) return { kind: 'live', raw: a }; }
+    return { kind: 'settling', raw: ema };
+  }
+
+  function onMotion(e) {
+    var a = e.accelerationIncludingGravity;
+    if (!a || a.x === null) return;
+    var r = e.rotationRate;
+    onSample(performance.now(), [a.x, a.y, a.z], r && r.alpha !== null ? [r.alpha, r.beta, r.gamma] : null);
+  }
+
+  /* ?sim=pitch,roll: a sample reading for checking the layout off the car. Labelled SAMPLE · NOT LIVE. */
+  (function () {
+    var m = /[?&]sim=(-?[\d.]+),(-?[\d.]+)/.exec(location.search);
+    if (m) sim = { p: parseFloat(m[1]), r: parseFloat(m[2]), moving: /[?&]moving/.test(location.search) };
+    if (sim && /[?&]cal/.test(location.search)) { S.cal = { valid: true, offPitch: 0, offRoll: 0, at: Date.now() }; }
+  })();
+  function simTick() {
+    var t = performance.now(), D = Math.PI / 180;
+    var p = sim.p * D, r = sim.r * D;
+    var body = [-Math.sin(p), -Math.cos(p) * Math.sin(r), Math.cos(p) * Math.cos(r)];
+    var m = L.MOUNTS[S.mount], ey = [m.up[1] * m.fwd[2] - m.up[2] * m.fwd[1], m.up[2] * m.fwd[0] - m.up[0] * m.fwd[2], m.up[0] * m.fwd[1] - m.up[1] * m.fwd[0]];
+    var ph = [0, 1, 2].map(function (i) { return (body[0] * m.fwd[i] + body[1] * ey[i] + body[2] * m.up[i]) * -9.80665; });
+    onSample(t, ph, sim.moving ? [5, 0, 0] : [0, 0, 0]);
+  }
+
+  /* ---- start ---- */
+  function begin() {
+    started = true;
+    $('startCard').classList.add('hide');
+    $('main').classList.remove('hide');
+    if (sim) {
+      $('sampleTag').classList.remove('hide');
+      lastMove = performance.now() - (sim.moving ? 0 : 10000);
+      for (var i = 0; i < 150; i++) { simTick(); }
+      lastMove = sim.moving ? performance.now() : performance.now() - 10000;
+      setInterval(simTick, 50);
+    } else {
+      window.addEventListener('devicemotion', onMotion);
+    }
+    wake();
+    render();
+    setInterval(render, 250);
+  }
+  $('startBtn').onclick = function () {
+    $('startErr').classList.add('hide');
+    if (sim) return begin();
+    var DM = window.DeviceMotionEvent;
+    if (!DM) return fail('This browser has no motion sensors.');
+    if (!window.isSecureContext) return fail('The page has to be opened over https for the phone to share its motion sensors.');
+    if (typeof DM.requestPermission === 'function') {
+      DM.requestPermission().then(function (st) {
+        if (st === 'granted') begin();
+        else fail('Motion access was refused. Close the app, open it again and tap Allow. If it never asks: Settings > Apps > Safari > Advanced > Website Data, remove this site, then try again.');
+      }).catch(function () { fail('The phone did not ask for motion access. Try again from the Start button.'); });
+    } else begin();
+  };
+  function fail(t) { var e = $('startErr'); e.textContent = t; e.classList.remove('hide'); }
+
+  /* keep the screen on while the page is open */
+  var lock = null;
+  function wake() {
+    if (!('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
+    navigator.wakeLock.request('screen').then(function (l) { lock = l; }).catch(function () { /* not allowed: fine */ });
+  }
+  document.addEventListener('visibilitychange', function () { if (started && document.visibilityState === 'visible') wake(); });
+
+  /* ---- render ---- */
+  function fmt1(v) { var s = Math.abs(v).toFixed(1).split('.'); return s[0] + '<span class="pt">.</span>' + s[1]; }
+  function dayName(ts) {
+    var d = new Date(ts);
+    return d.getDate() + ' ' + ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()];
+  }
+  function hhmm(ts) { var d = new Date(ts); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
+
+  function plan(raw) {
+    var c = L.correct(S.cal, raw.pitch, raw.roll);
+    var lf = L.lifts(c.pitch, c.roll, S.wheelbase, S.trackF, S.trackR);
+    var lev = S.lev.kind === 'none' ? null : S.lev;
+    var adv = lf.lift.map(function (mm, i) { return L.advice(lev, mm, i === lf.lowest); });
+    return { c: c, lf: lf, adv: adv };
+  }
+
+  function setTile(i, mm, adv, style) {
+    var t = $('w' + i);
+    t.className = 'tile ' + (style || '');
+    t.querySelector('.num').textContent = mm;
+    t.querySelector('.adv').textContent = adv;
+  }
+
+  function render() {
+    var now = performance.now();
+    var rd = held ? held.rd : reading(now);
+    var calOk = S.cal.valid;
+    var note = '', noteOn = false;
+    $('readCard').classList.toggle('muted', rd.kind === 'settling');
+    $('planCard').classList.toggle('muted', rd.kind === 'settling');
+
+    if (rd.kind === 'quiet' || rd.kind === 'badmount') {
+      for (var i = 0; i < 4; i++) setTile(i, '--', '', 'none');
+      $('pNum').textContent = '--'; $('rNum').textContent = '--';
+      $('pWords').innerHTML = '&nbsp;'; $('rWords').innerHTML = '&nbsp;';
+      $('verdict').className = 'verdict';
+      $('verdict').textContent = rd.kind === 'quiet' ? 'Phone sensors not reporting' : 'The phone is not sitting the way Settings says';
+      setState('warn', rd.kind === 'quiet' ? 'UNAVAILABLE · no motion readings' : 'UNAVAILABLE · check the mount setting');
+      note = rd.kind === 'quiet' ? 'Close the app and open it again. If it stays like this, motion access may be off for this site.'
+        : 'Settings > How the phone sits: ' + L.MOUNTS[S.mount].label.toLowerCase() + '.';
+      noteOn = true;
+    } else {
+      var P = plan(rd.raw);
+      var settling = rd.kind === 'settling';
+      var tooMuch = false, toRaise = 0;
+      for (var j = 0; j < 4; j++) {
+        var a = P.adv[j];
+        if (a.code === 'toomuch') tooMuch = true;
+        if (P.lf.lift[j] > 0) toRaise++;
+      }
+      var steep = Math.abs(P.c.pitch) > 8 || Math.abs(P.c.roll) > 8;
+      var isLevel = !settling && calOk && Math.abs(P.c.pitch) <= S.tol && Math.abs(P.c.roll) <= S.tol;
+      for (var k = 0; k < 4; k++) {
+        var ad = P.adv[k];
+        var style = settling ? '' : isLevel ? 'none' : ad.code === 'lowest' ? 'lowest' : ad.code === 'toomuch' ? 'toomuch' : ad.code === 'none' ? 'none' : '';
+        setTile(k, steep ? '--' : isLevel ? 0 : P.lf.lift[k], settling ? 'settling' : isLevel ? 'nothing to raise' : steep ? '' : ad.text, style);
+      }
+      $('pNum').innerHTML = fmt1(P.c.pitch); $('rNum').innerHTML = fmt1(P.c.roll);
+      $('pWords').textContent = L.pitchWords(P.c.pitch); $('rWords').textContent = L.rollWords(P.c.roll);
+      var v = $('verdict');
+      v.className = 'verdict';
+      var levName = S.lev.kind !== 'none' && S.lev.name ? S.lev.name : '';
+      if (settling) v.textContent = 'Hold still';
+      else if (isLevel) { v.className = 'verdict big'; v.textContent = 'LEVEL'; }
+      else if (steep) v.textContent = 'Too steep to level here. Try another spot.';
+      else if (tooMuch) v.textContent = 'More than the ' + (levName || 'levellers') + ' can lift. Try another spot, or point the nose uphill.';
+      else if (toRaise === 0) v.textContent = 'Nothing to raise';
+      else v.textContent = 'Raise ' + toRaise + ' wheel' + (toRaise === 1 ? '' : 's') + (levName ? ' · using ' + levName : '');
+
+      if (held) setState('solid', 'HELD · ' + hhmm(held.at) + ' · phone · ' + (calOk ? 'camp level' : 'not calibrated'));
+      else if (settling) setState('hollow', 'SETTLING · car moving');
+      else setState('solid', 'LIVE · phone · settled · ' + (calOk ? 'camp level' : 'not calibrated'));
+      if (isLevel) { note = 'Within ' + S.tol.toFixed(1) + '° both ways'; }
+      if (!calOk) { note = 'Not calibrated · could be out by 1° or more (about 45 mm at the wheels). Settings > Set camp level.'; noteOn = true; }
+      $('note').style.color = isLevel && calOk ? 'var(--muted)' : '';
+      if (isLevel && calOk) noteOn = true;
+    }
+    $('note').textContent = note;
+    $('note').classList.toggle('hide', !noteOn);
+    $('ref').textContent = (S.cal.valid ? 'Level = camp level · set ' + dayName(S.cal.at) : 'Level = the phone’s own flat') +
+      ' · track ' + (S.trackMeasured ? 'measured' : 'NOT MEASURED (factory)');
+
+    var canHold = !held && rd.kind === 'live';
+    $('holdBtn').textContent = held ? 'Back to live' : 'Hold these numbers';
+    $('holdBtn').disabled = !held && !canHold;
+    $('heldBox').classList.toggle('hide', !held);
+    if (held) $('heldBox').textContent = 'Held at ' + hhmm(held.at) + '. Take the phone to the wheels. Put it back in its spot and tap Back to live to check again.';
+  }
+
+  function setState(kind, text) {
+    $('ring').className = 'ring' + (kind === 'hollow' ? ' hollow' : kind === 'warn' ? ' warn' : '');
+    $('stateText').textContent = text;
+  }
+
+  $('holdBtn').onclick = function () {
+    if (held) { held = null; render(); return; }
+    var rd = reading(performance.now());
+    if (rd.kind !== 'live') return;
+    held = { rd: rd, at: Date.now() };
+    render();
+  };
+
+  /* ---- settings ---- */
+  function seg(id, items, cur, on) {
+    var el = $(id); el.innerHTML = '';
+    items.forEach(function (it) {
+      var b = document.createElement('button');
+      b.textContent = it[1];
+      if (it[0] === cur) b.className = 'on';
+      b.onclick = function () { on(it[0]); fillSettings(); save(); };
+      el.appendChild(b);
+    });
+  }
+  var KIND_LABELS = {
+    none: ['', '', ''], steps: ['Step 1', 'Step 2', 'Step 3'], board: ['One board', 'Nested pair', ''], ramp: ['Max lift', '', '']
+  };
+  function fillSettings() {
+    seg('mountSeg', Object.keys(L.MOUNTS).map(function (k) { return [k, L.MOUNTS[k].label]; }), S.mount, function (k) {
+      if (k !== S.mount) { S.mount = k; S.cal = { valid: false, offPitch: 0, offRoll: 0, at: 0 }; samples = []; ema = null; held = null; }
+    });
+    seg('tolSeg', [[0.2, '0.2°'], [0.3, '0.3°'], [0.5, '0.5°']], S.tol, function (v) { S.tol = v; });
+    seg('kindSeg', [['none', 'mm only'], ['steps', 'Steps'], ['board', 'Boards'], ['ramp', 'Ramp']], S.lev.kind, function (v) { S.lev.kind = v; });
+    seg('trackSeg', [[false, 'Factory'], [true, 'Measured']], S.trackMeasured, function (v) { S.trackMeasured = v; });
+    var labels = KIND_LABELS[S.lev.kind] || KIND_LABELS.none;
+    $('hField').classList.toggle('hide', S.lev.kind === 'none');
+    for (var i = 0; i < 3; i++) {
+      $('h' + i).parentNode.classList.toggle('hide', !labels[i]);
+      $('h' + i + 'l').textContent = labels[i];
+      $('h' + i).value = S.lev.h[i] || '';
+    }
+    $('hLabel').textContent = S.lev.kind === 'steps' ? 'Step heights, from the ground (mm)' : 'Lift (mm)';
+    $('levName').value = S.lev.name;
+    $('wb').value = S.wheelbase; $('tf').value = S.trackF; $('tr').value = S.trackR;
+    $('calWords').textContent = S.cal.valid
+      ? 'Set ' + dayName(S.cal.at) + ' at ' + hhmm(S.cal.at) + ' (offset pitch ' + S.cal.offPitch.toFixed(2) + '°, roll ' + S.cal.offRoll.toFixed(2) + '°). Set it again if the phone mount moves.'
+      : 'Not set. Until it is, "level" means the phone’s own flat, which can be out by a degree or more. Park on ground you have checked with a spirit level and capture it once.';
+    $('calReset').classList.toggle('hide', !S.cal.valid);
+    $('mountWords').textContent = L.MOUNTS[S.mount].label.toLowerCase();
+  }
+  function num(id, lo, hi, dflt) { var v = parseInt($(id).value, 10); return v >= lo && v <= hi ? v : dflt; }
+  ['h0', 'h1', 'h2'].forEach(function (id, i) { $(id).onchange = function () { S.lev.h[i] = num(id, 0, 500, 0); save(); fillSettings(); }; });
+  $('levName').onchange = function () { S.lev.name = $('levName').value.trim().slice(0, 24); save(); };
+  $('wb').onchange = function () { S.wheelbase = num('wb', 1000, 5000, 2675); save(); fillSettings(); };
+  $('tf').onchange = function () { S.trackF = num('tf', 800, 3000, 1505); save(); fillSettings(); };
+  $('tr').onchange = function () { S.trackR = num('tr', 800, 3000, 1510); save(); fillSettings(); };
+  $('setBtn').onclick = function () { fillSettings(); $('setSheet').classList.add('open'); };
+  $('setDone').onclick = function () { $('setSheet').classList.remove('open'); render(); };
+  $('calReset').onclick = function () {
+    if (!confirm('Clear the camp level? The plan then works from the phone’s own flat until you set it again.')) return;
+    S.cal = { valid: false, offPitch: 0, offRoll: 0, at: 0 }; save(); fillSettings();
+  };
+
+  /* camp level capture: wait for 3 s still, then average 3 s */
+  var capT = null;
+  $('calBtn').onclick = function () {
+    if (!started) { alert('Tap Start on the main screen first, so the page can read the sensors.'); return; }
+    $('calNum').textContent = '--'; $('calState').textContent = 'Ready'; $('calRing').className = 'ring hollow';
+    $('calGo').disabled = false; $('calSheet').classList.add('open');
+  };
+  $('calCancel').onclick = function () { clearInterval(capT); capT = null; $('calSheet').classList.remove('open'); };
+  $('calGo').onclick = function () {
+    $('calGo').disabled = true;
+    var t0 = performance.now();
+    clearInterval(capT);
+    capT = setInterval(function () {
+      var now = performance.now(), rd = reading(now);
+      if (rd.kind === 'quiet' || rd.kind === 'badmount') {
+        $('calState').textContent = rd.kind === 'quiet' ? 'No motion readings' : 'Phone not sitting the way Settings says';
+        $('calRing').className = 'ring warn'; return;
+      }
+      var still = now - lastMove;
+      if (still < SETTLE_MS + 3000) {
+        $('calNum').textContent = still < SETTLE_MS ? 'WAIT' : Math.ceil((SETTLE_MS + 3000 - still) / 1000);
+        $('calState').textContent = still < SETTLE_MS ? 'Hold still · waiting for the car to settle' : 'Measuring · keep still';
+        if (now - t0 > 60000) { clearInterval(capT); $('calState').textContent = 'Never settled in a minute. Try again with nobody moving.'; $('calGo').disabled = false; }
+        return;
+      }
+      clearInterval(capT); capT = null;
+      var a = settledAvg(now, 3000);
+      if (!a) { $('calState').textContent = 'Not enough readings. Try again.'; $('calGo').disabled = false; return; }
+      if (Math.abs(a.pitch) > 5 || Math.abs(a.roll) > 5) {
+        $('calState').textContent = 'More than 5° from flat: is the phone in its spot the right way? Not saved.';
+        $('calRing').className = 'ring warn'; $('calGo').disabled = false; return;
+      }
+      S.cal = { valid: true, offPitch: a.pitch, offRoll: a.roll, at: Date.now() };
+      held = null; save();
+      $('calNum').textContent = 'SAVED'; $('calRing').className = 'ring';
+      $('calState').textContent = 'Camp level saved';
+      setTimeout(function () { $('calSheet').classList.remove('open'); fillSettings(); render(); }, 1200);
+    }, 200);
+  };
+
+  /* ---- night ---- */
+  function applyNight() {
+    document.documentElement.classList.toggle('night', !!S.night);
+    $('nightBtn').textContent = S.night ? 'Day' : 'Night';
+    document.querySelector('meta[name=theme-color]').content = S.night ? '#010201' : '#040604';
+  }
+  $('nightBtn').onclick = function () { S.night = !S.night; save(); applyNight(); };
+
+  applyNight();
+  fillSettings();
+  if (sim && /[?&]go/.test(location.search)) begin();
+
+  if ('serviceWorker' in navigator && window.isSecureContext && !sim) {
+    navigator.serviceWorker.register('sw.js').catch(function () { /* offline copy not available */ });
+  }
+})();
+</script>
+</body>
+</html>
